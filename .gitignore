@@ -1,0 +1,21 @@
+.env
+data/
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.ruff_cache/
+foundry/out/
+foundry/cache/
+foundry/broadcast/
+foundry/lib/
+.DS_Store
+
+# React UI
+web/node_modules/
+web/dist/
+
+# OMC state
+.omc/
+**/.omc/
+.claude/scheduled_tasks.lock
