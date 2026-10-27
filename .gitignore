@@ -19,3 +19,6 @@ web/dist/
 .omc/
 **/.omc/
 .claude/scheduled_tasks.lock
+
+# Kết quả eval C‍opilot
+evals/results/

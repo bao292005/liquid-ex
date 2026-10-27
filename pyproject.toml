@@ -12,6 +12,7 @@ dependencies = [
     "plotly>=5.24",
     "requests>=2.32",
     "fastapi>=0.143.5",
+    "openai>=1.40",
 ]
 
 [project.optional-dependencies]
