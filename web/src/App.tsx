@@ -3,6 +3,7 @@ import { ErrorBoundary, Footer, Header, WalletConnectModal } from "./Shell";
 import { useMetaMask } from "./metamask";
 import Case from "./pages/Case";
 import Home from "./pages/Home";
+import Learn from "./pages/Learn";
 import Lookup from "./pages/Lookup";
 import Simulate from "./pages/Simulate";
 import WalletPage from "./pages/WalletPage";
@@ -45,6 +46,9 @@ export default function App() {
       break;
     case "/case":
       page = <Case />;
+      break;
+    case "/learn":
+      page = <Learn />;
       break;
     case "/wallet":
       page = <WalletPage connected={connected} />;

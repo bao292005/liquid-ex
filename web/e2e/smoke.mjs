@@ -51,6 +51,11 @@ try {
   await p.waitForURL(/#\/case\?tx=/, { timeout: 60000 });
   check("home: a single-liquidation tx goes straight to the case (Enter key works)", p.url().includes("log=101") && p.url().includes("user=0x46224"));
   check("home: no page errors", p.problems.length === 0, p.problems.join(" | "));
+  await p.goto(BASE + "/#/learn"); await p.waitForSelector(".lx-learn");
+  check("learn: starts safe, no liquidation shown", (await p.locator(".lx-learn-liq").count()) === 0);
+  await p.locator(".lx-learn input[type=range]").fill("-30");
+  check("learn: a 30% drop shows the liquidator taking collateral", (await p.locator(".lx-learn-liq .lx-flow-bar").count()) === 1);
+  check("learn: four concept cards", (await p.locator(".lx-concepts .lx-card").count()) === 4);
 } catch (e) { check('section crashed: ' + '// 1. Home validation and routing', false, String(e.message).split('\n')[0]); }
 
 // 2. Unknown tx -> friendly 404 text, not a crash
@@ -179,8 +184,16 @@ try {
   await p.waitForSelector(".case-metrics", { timeout: 90000 });
   await p.waitForSelector(".cause-card", { timeout: 90000 });
   check("evidence: the cause names the asset whose price moved", (await p.locator(".cause-card").innerText()).includes("LINK"));
+  // 2026-10-24: Summary is now a 4-step story; the rule scale and the outside quotes moved into closed <details>.
+  check("story: a one-sentence summary opens the case", (await p.locator(".lx-story-lead").first().innerText()).includes("bị lấy"));
+  check("story: four numbered steps", (await p.locator(".lx-story > .lx-step").count()) === 4);
+  check("story: seized collateral is drawn as a stacked bar", (await p.locator(".lx-flow-bar rect").count()) >= 2);
+  check("glossary: terms carry a tooltip", (await p.locator(".lx-term [role=tooltip]").count()) > 0);
+  await p.click("summary:has-text('Chi tiết số liệu')");
   await p.waitForSelector(".lx-scale", { timeout: 90000 });
   check("rule: the scale shows the actual repayment as ~100% of the maximum", (await p.locator(".lx-scale-block").innerText()).includes("100,00%"));
+  await p.click("summary:has-text('Lưu ý & giả định')");
+  await p.waitForSelector(".lx-quotes", { timeout: 60000 });
   check("perspectives: three external sources with working links", (await p.locator(".lx-quotes a[href^='https://']").count()) === 3);
   check("perspectives: Aave Labs quote is verbatim", (await p.locator(".lx-quotes").innerText()).includes("The fixed close factor means that borrowers are often over-liquidated."));
   await p.click("text=Tài sản & dòng tiền"); await p.waitForSelector(".lx-parties", { timeout: 60000 });
@@ -222,6 +235,7 @@ try {
   const v4 = (await p.locator(".v4-comparison").innerText()).toLowerCase();
   check("v4: no better/worse verdict, several measures instead", !v4.includes("v4 tốt hơn") && !v4.includes("v4 kém hơn") && v4.includes("tỉ lệ thưởng") && v4.includes("hệ số sau thanh lý"));
   check("v4: the summary says when the measures disagree", v4.includes("các thước đo cho kết quả khác nhau"));
+  check("v4: a headline sentence and a V3->V4 dot plot sit above the table", (await p.locator(".v4-comparison .lx-story-lead").count()) === 1 && (await p.locator(".lx-dotplot-row").count()) >= 1);
   check("evidence: no page errors", p.problems.length === 0, p.problems.join(" | "));
 } catch (e) { check("section crashed: 10. evidence", false, String(e.message).split("\n")[0]); }
 

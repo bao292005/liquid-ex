@@ -38,7 +38,7 @@ export function Card({ children, className = "" }: { children: ReactNode; classN
   return <div className={`card ${className}`}>{children}</div>;
 }
 
-export function Metric({ label, value, tone = "neutral", note }: { label: string; value: string; tone?: Tone; note?: string }) {
+export function Metric({ label, value, tone = "neutral", note }: { label: ReactNode; value: string; tone?: Tone; note?: string }) {
   return (
     <Card className="metric">
       <div className="metric-label">{label}</div>

@@ -1,9 +1,22 @@
+import type { ReactNode } from "react";
 import { api, type CapoReport, type CaseDetail, type CaseRef, type CaseV4, type Evidence, type RescueOption, type Timeline, type V4Spoke } from "../api";
 import { HfChart } from "../charts";
 import { DASH, amount, dateTime, etherscanAddress, etherscanTx, hf, num, pct, shortAddr, signedPctText, times, usd } from "../format";
 import { useAsync, type Async, type Retryable } from "../hooks";
 import { navigate, useRoute } from "../router";
-import { Badge, Button, Callout, Card, ErrorState, KindBadge, Loading, PageShell, SectionTitle, type Kind, type Tone } from "../ui";
+import {
+  RATE_TOL,
+  balanceFromHf,
+  caseSentence,
+  cheapestRescue,
+  flowSegments,
+  ledgerBalance,
+  lossTrend,
+  rateTrend,
+  v4Headline,
+} from "../explain";
+import { CompareBars, Columns, DotPlot, FlowBar, Term } from "../story";
+import { Badge, Button, Callout, Card, Disclosure, ErrorState, KindBadge, Loading, PageShell, SectionTitle, type Kind, type Tone } from "../ui";
 import { Parties, Perspectives, RuleScale, SeeEvidence, priceMoves } from "./CaseParts";
 import { EvidenceTab } from "./EvidenceTab";
 
@@ -90,14 +103,18 @@ export default function Case() {
           <OracleAlerts reports={loaded.capo} />
           <div className="case-metrics">
             <Card className="case-loss">
-              <span>Phần thưởng thanh lý (người vay chịu)</span>
+              <span>
+                <Term id="bonus">Phần thưởng thanh lý</Term> (người vay chịu)
+              </span>
               <strong>{usd(loaded.waterfall.bonus_usd)}</strong>
               <small>
                 = thế chấp bị lấy − nợ được xóa · người thanh lý giữ {usd(loaded.waterfall.liquidator_bonus_usd, 0)}, phí giao thức {usd(loaded.waterfall.protocol_fee_usd, 0)}
               </small>
             </Card>
             <Card className="case-hf">
-              <span>Hệ số an toàn lúc thanh lý</span>
+              <span>
+                <Term id="hf">Hệ số an toàn</Term> lúc thanh lý
+              </span>
               <strong>{hf(loaded.hf.at_tx)}</strong>
               <small>{loaded.hf.at_tx != null && loaded.hf.at_tx < 1 ? "Dưới ngưỡng 1,0" : "Trên ngưỡng 1,0"}</small>
             </Card>
@@ -160,6 +177,19 @@ function Head({ kind, eyebrow, title, description }: { kind: Kind; eyebrow: stri
   );
 }
 
+function Step({ n, title, kind, children }: { n: number; title: ReactNode; kind: Kind; children: ReactNode }) {
+  return (
+    <li className="lx-step">
+      <div className="lx-step-head">
+        <i aria-hidden>{n}</i>
+        <h3>{title}</h3>
+        <KindBadge kind={kind} />
+      </div>
+      <div className="lx-step-body">{children}</div>
+    </li>
+  );
+}
+
 function Summary({
   d,
   timeline,
@@ -173,97 +203,125 @@ function Summary({
 }) {
   const ev = evidence.status === "ok" ? evidence.data : null;
   const moves = priceMoves(ev);
-  const moveText = moves.map((m) => `${m.symbol} ${priceText(m.prev)} → ${priceText(m.now)} (${signedPctText(m.pct)})`).join("; ");
   const prev = d.hf.previous_block;
   const atTx = d.hf.at_tx;
   const belowBlocks = timeline.status === "ok" ? timeline.data.below_one_blocks : null;
-  const steps: { tone: string; title: string; note: string }[] = [
-    { tone: "done", title: `Cuối khối ${num(d.block - 1, 0)}`, note: `Hệ số an toàn ${hf(prev)}` },
-    ...(d.oracle_moved_in_block
-      ? [{ tone: "warning", title: "Giá đổi trong cùng khối", note: moves.length ? `${moves.map((m) => m.symbol).join(", ")} · hệ số còn ${hf(atTx)}` : `Hệ số giảm xuống ${hf(atTx)}` }]
-      : []),
-    { tone: "danger", title: "Thanh lý được kích hoạt", note: `Khối ${num(d.block, 0)}` },
-    { tone: "done", title: "Sau thanh lý", note: d.hf.after_actual == null ? "Nợ được trả hết" : `Hệ số ${hf(d.hf.after_actual)}` },
-  ];
+  const before = ev ? ledgerBalance(ev.ledger.rows, "prev") : balanceFromHf(prev, d.position.debt_usd);
+  const now = ev ? ledgerBalance(ev.ledger.rows, "tx") : balanceFromHf(atTx, d.position.debt_usd);
+  const scaleMax = Math.max(before?.weighted ?? 0, before?.debt ?? 0, now?.weighted ?? 0, now?.debt ?? 0);
+  const x = d.excess;
+  const best = cheapestRescue(d.rescue);
+  const fromLedger = ev ? "Tính từ số dư, giá và ngưỡng đọc từ chain (thẻ Kiểm chứng)." : "Ước lượng từ hệ số và tổng nợ, vì bảng số dư chưa tải xong.";
 
   return (
     <div className="summary-tab">
-      <SectionTitle
-        eyebrow="TÓM TẮT SỰ KIỆN"
-        title={atTx != null && atTx < 1 ? `Hệ số an toàn còn ${hf(atTx)}, dưới ngưỡng 1,0` : `Hệ số an toàn ${hf(atTx)}`}
-        description={`Người thanh lý trả ${amount(d.debt.amount)} ${d.debt.symbol} nợ và nhận ${amount(d.collateral.seized_amount)} ${d.collateral.symbol} thế chấp (đã gồm phí giao thức).`}
-      />
-      <div className="event-summary">
-        <div>
-          <span>Tài sản thế chấp</span>
-          <strong>{d.collateral.symbol}</strong>
-        </div>
-        <div>
-          <span>Khoản vay</span>
-          <strong>{d.debt.symbol}</strong>
-        </div>
-        <div>
-          <span>Thời điểm</span>
-          <strong>{dateTime(d.time)}</strong>
-        </div>
-        <div>
-          <span>Giá trị thế chấp bị lấy</span>
-          <strong className="text-warning">{usd(d.waterfall.seized_usd)}</strong>
-        </div>
-      </div>
+      <p className="lx-story-lead">{caseSentence(d)}</p>
 
-      <div className="event-timeline">
-        {steps.map((s, i) => (
-          <div key={i} className={s.tone}>
-            <i>{String(i + 1).padStart(2, "0")}</i>
-            <span>
-              <b>{s.title}</b>
-              <small>{s.note}</small>
-            </span>
+      <ol className="lx-story">
+        <Step n={1} kind="derived" title={`Trước đó: hệ số an toàn ${hf(prev, 3)}`}>
+          <p className="lx-legend">
+            Cuối khối {num(d.block - 1, 0)}, phần thế chấp được tính để đỡ nợ {prev != null && prev >= 1 ? "vẫn cao hơn" : "đã thấp hơn"} khoản nợ. {fromLedger}
+          </p>
+          {before && <Columns weighted={before.weighted} debt={before.debt} scaleMax={scaleMax} />}
+        </Step>
+
+        <Step n={2} kind="derived" title={d.oracle_moved_in_block ? "Cú sốc: giá đổi ngay trong khối" : "Không có cú sốc trong khối này"}>
+          <div className="cause-card lx-cause-compact">
+            <strong>
+              {d.oracle_moved_in_block
+                ? moves.length
+                  ? `Giá ${moves.map((m) => m.symbol).join(", ")} do oracle báo đổi trước lệnh thanh lý`
+                  : "Giá do oracle báo đổi trước lệnh thanh lý"
+                : "Hệ số đã nằm dưới 1,0 từ trước khi bị thanh lý"}
+            </strong>
+            {moves.length > 0 && (
+              <ul className="lx-moves">
+                {moves.map((m) => (
+                  <li key={m.symbol}>
+                    <b>{m.symbol}</b> {priceText(m.prev)} → {priceText(m.now)} <span className={m.pct != null && m.pct < 0 ? "text-danger" : "text-warning"}>{signedPctText(m.pct)}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <div>
+              <span className="lx-muted">
+                <Term id="hf">Hệ số</Term>
+              </span>
+              <b>{hf(prev)}</b>
+              <i>→</i>
+              <b className="text-danger">{hf(atTx)}</b>
+            </div>
           </div>
-        ))}
+          <p className="lx-legend">
+            {d.oracle_moved_in_block ? (
+              <>
+                Giá do <Term id="oracle">oracle</Term> báo là giá duy nhất Aave dùng. Nhìn trạng thái cuối khối trước thì ví trông vẫn an toàn.{" "}
+              </>
+            ) : null}
+            {belowBlocks != null && `Ví đã dưới 1,0 khoảng ${belowBlocks} khối (≈ ${belowBlocks * 12} giây) trước khi bị thanh lý. `}
+            <SeeEvidence onOpen={goEvidence}>Xem bảng giá gốc</SeeEvidence>
+          </p>
+          {d.oracle_moved_in_block && now && <Columns weighted={now.weighted} debt={now.debt} scaleMax={scaleMax} />}
+        </Step>
+
+        <Step n={3} kind="observed" title={`Thanh lý: mất ${usd(d.waterfall.bonus_usd, 0)} thưởng thanh lý`}>
+          <p className="lx-legend">
+            Người thanh lý trả <b>{amount(d.debt.amount)} {d.debt.symbol}</b> nợ hộ ví và lấy <b>{amount(d.collateral.seized_amount)} {d.collateral.symbol}</b> thế chấp. Thế chấp bị lấy = nợ được trả +{" "}
+            <Term id="bonus">thưởng thanh lý</Term> + phí giao thức. Nợ được trả không phải thiệt hại; phần thưởng thì có.
+          </p>
+          <FlowBar label="Thế chấp bị lấy" total={d.waterfall.seized_usd} segments={flowSegments(d.waterfall)} />
+          <p className="lx-legend">Hệ số sau thanh lý: {d.hf.after_actual == null ? "nợ được trả hết" : <b>{hf(d.hf.after_actual, 3)}</b>}.</p>
+        </Step>
+
+        <Step n={4} kind="assumed" title="Lẽ ra có thể khác">
+          {x.reachable ? (
+            <>
+              <p className="lx-legend">
+                Chỉ cần trả <b>{amount(x.minimum_debt)} {d.debt.symbol}</b> là hệ số về đúng 1,0. Luật V3 (<Term id="cf">close factor</Term>) cho phép trả nhiều hơn, và người thanh lý đã trả{" "}
+                <b>gấp {times(x.ratio)}</b> mức đó. Thưởng tính trên phần trả vượt: <b className="text-warning">{usd(x.excess_bonus_usd)}</b>.
+              </p>
+              <CompareBars
+                rows={[
+                  { label: "Mức tối thiểu để hệ số về 1,0", value: x.minimum_debt, text: `${amount(x.minimum_debt)} ${d.debt.symbol}`, tone: "cyan" },
+                  { label: "Người thanh lý đã trả", value: x.actual_debt, text: `${amount(x.actual_debt)} ${d.debt.symbol}`, tone: "violet" },
+                  ...(ev ? [{ label: "Luật V3 cho phép tối đa", value: ev.rule.max_allowed, text: `${amount(ev.rule.max_allowed)} ${d.debt.symbol}`, tone: "warning" as const }] : []),
+                ]}
+              />
+            </>
+          ) : (
+            <p className="lx-legend">Ngay cả khi lấy hết thế chấp, hệ số vẫn không lên tới 1,0: vị thế đã mất khả năng thanh toán, không có “mức tối thiểu”.</p>
+          )}
+          <div className="lx-rescue-best">
+            <span>Cách rẻ nhất để tránh bị thanh lý</span>
+            {best ? (
+              <strong>
+                {best.kind === "top_up" ? "Nạp thêm" : "Trả bớt"} {amount(best.amount)} {best.symbol} (≈ {usd(best.amount_usd)}) ngay trước giao dịch → hệ số {hf(best.hf_after, 3)}
+              </strong>
+            ) : (
+              <strong>Không có cách đơn lẻ nào đưa hệ số về 1,0</strong>
+            )}
+            <small>Tiền nạp thêm vẫn là của bạn, nên đây không phải chi phí.</small>
+          </div>
+        </Step>
+      </ol>
+
+      <div className="lx-section">
+        <div className="chart-head">
+          <div>
+            <h3>Hệ số an toàn trước khi bị thanh lý</h3>
+            <p>40 mốc cách nhau 5 khối (khoảng 40 phút)</p>
+          </div>
+        </div>
+        <TimelineChart d={d} state={timeline} />
       </div>
 
-      <div className="cause-card">
-        <div className="lx-cause-head">
-          <span>NGUYÊN NHÂN</span>
-          <KindBadge kind="derived" />
-          <SeeEvidence onOpen={goEvidence}>Xem bằng chứng</SeeEvidence>
-        </div>
-        <strong>
-          {d.oracle_moved_in_block
-            ? moves.length
-              ? `Hệ số xuống dưới 1,0 sau khi giá ${moves.map((m) => m.symbol).join(", ")} đổi trong cùng khối`
-              : "Hệ số xuống dưới 1,0 sau một lần cập nhật giá trong cùng khối"
-            : "Hệ số đã nằm dưới 1,0 từ trước khi bị thanh lý"}
-        </strong>
-        <p>
-          {d.oracle_moved_in_block
-            ? `Hệ số do Aave báo cuối khối trước là ${hf(prev)} (an toàn). Trong cùng khối, trước lệnh thanh lý, ${moves.length ? `giá đã đổi: ${moveText}. ` : "giá oracle đã đổi. "}Tính lại với giá mà giao dịch dùng, hệ số của ví là ${hf(atTx)}. Chỉ nhìn trạng thái cuối khối trước thì vị thế trông vẫn an toàn.`
-            : `Hệ số đã ở mức ${hf(prev)} ngay cuối khối trước.`}
-          {belowBlocks != null && ` Vị thế đã dưới 1,0 khoảng ${belowBlocks} khối (≈ ${belowBlocks * 12} giây) trước khi bị thanh lý.`}
-        </p>
-        <p className="lx-cause-note">
-          Đây là suy luận từ hai lần đọc giá (cuối khối trước và lúc giao dịch), không phải điều hợp đồng tự ghi lại. Bảng giá và lệnh để bạn tự đọc lại nằm ở thẻ Kiểm chứng.
-        </p>
-        <div>
-          <b>{hf(prev)}</b>
-          <i>→</i>
-          <b className="text-danger">{hf(atTx)}</b>
-        </div>
-      </div>
-
-      <div className="chart-head">
-        <div>
-          <h3>Hệ số an toàn trước khi bị thanh lý</h3>
-          <p>40 mốc cách nhau 5 khối (khoảng 40 phút)</p>
-        </div>
-      </div>
-      <TimelineChart d={d} state={timeline} />
-
-      <ExcessSection d={d} evidence={evidence} goEvidence={goEvidence} />
-      {ev && <Perspectives sources={ev.sources} />}
-      <RescueSection d={d} />
+      <Disclosure summary="Chi tiết số liệu: luật close factor và mọi phương án cứu">
+        <CaseNumbers d={d} evidence={evidence} />
+      </Disclosure>
+      <Disclosure summary="Lưu ý & giả định">
+        <CaseNotes goEvidence={goEvidence} />
+        {ev && <Perspectives sources={ev.sources} />}
+      </Disclosure>
     </div>
   );
 }
@@ -287,81 +345,78 @@ function TimelineChart({ d, state }: { d: CaseDetail; state: ReturnType<typeof u
   );
 }
 
-function ExcessSection({ d, evidence, goEvidence }: { d: CaseDetail; evidence: Retryable<Evidence>; goEvidence: () => void }) {
+/** The full numbers behind steps 3 and 4: excess vs minimum, the close-factor rule, every rescue option. */
+function CaseNumbers({ d, evidence }: { d: CaseDetail; evidence: Retryable<Evidence> }) {
   const x = d.excess;
   return (
-    <div className="lx-section">
-      <Head
-        kind="derived"
-        eyebrow="SO VỚI MỨC TỐI THIỂU"
-        title={x.reachable ? `Đã trả gấp ${times(x.ratio)} mức nợ tối thiểu để đưa hệ số về 1,0` : "Thanh lý không thể đưa vị thế về an toàn"}
-        description={
-          x.reachable
-            ? "Mức tối thiểu là lượng nợ ít nhất cần trả để hệ số an toàn về đúng 1,0. Đây là một thước đo để mô tả, không phải kết luận ai đúng ai sai: xem luật và các góc nhìn bên dưới."
-            : "Ngay cả khi lấy hết thế chấp, hệ số vẫn không lên tới 1,0: vị thế mất khả năng thanh toán."
-        }
-      />
+    <>
+      <Head kind="derived" eyebrow="SO VỚI MỨC TỐI THIỂU" title={x.reachable ? `Đã trả gấp ${times(x.ratio)} mức nợ tối thiểu để đưa hệ số về 1,0` : "Thanh lý không thể đưa vị thế về an toàn"} />
       {x.reachable && (
-        <>
-          <div className="money-table compact-money">
-            <div>
-              <span>Nợ tối thiểu để hệ số về 1,0</span>
-              <strong>
-                {amount(x.minimum_debt)} {d.debt.symbol}
-              </strong>
-            </div>
-            <div>
-              <span>Nợ thực tế đã trả</span>
-              <strong>
-                {amount(x.actual_debt)} {d.debt.symbol}
-              </strong>
-            </div>
-            <div>
-              <span>Phần thưởng tính trên phần nợ vượt mức tối thiểu</span>
-              <strong className="text-warning">{usd(x.excess_bonus_usd)}</strong>
-            </div>
-            <div>
-              <span>Thế chấp bán kèm phần nợ vượt đó (đã đổi lấy việc xóa nợ cùng giá trị)</span>
-              <strong>{usd(x.excess_collateral_usd)}</strong>
-            </div>
-            <div>
-              <span>Hệ số sau thanh lý: thực tế / nếu chỉ trả mức tối thiểu</span>
-              <strong>
-                {d.hf.after_actual == null ? "hết nợ" : hf(d.hf.after_actual)} / {hf(d.hf.after_minimum)}
-              </strong>
-            </div>
+        <div className="money-table compact-money">
+          <div>
+            <span>Nợ tối thiểu để hệ số về 1,0</span>
+            <strong>
+              {amount(x.minimum_debt)} {d.debt.symbol}
+            </strong>
           </div>
-          {evidence.status === "ok" && <RuleScale rule={evidence.data.rule} />}
-          {evidence.status === "loading" && <Loading title="Đang đọc luật áp dụng cho vụ này" />}
-          {evidence.status === "error" && <ErrorState error={evidence.error} onRetry={evidence.retry} title="Không tải được phần luật" />}
-          <p className="lx-legend">
-            <b>Hai cách đọc cùng một con số.</b> Từ phía người vay: phần thưởng tính trên phần nợ vượt mức tối thiểu là giá trị họ phải nhượng thêm. Từ phía luật: người thanh lý trả trong giới hạn được phép, và mức tối
-            thiểu đưa hệ số về đúng 1,0 sẽ để vị thế đứng sát ngưỡng, có thể bị thanh lý lại ngay. Aave V4 chủ ý nhắm hệ số cao hơn 1,0 vì lý do này.{" "}
-            <SeeEvidence onOpen={goEvidence}>Xem dữ liệu và cách tính</SeeEvidence>
-          </p>
-        </>
+          <div>
+            <span>Nợ thực tế đã trả</span>
+            <strong>
+              {amount(x.actual_debt)} {d.debt.symbol}
+            </strong>
+          </div>
+          <div>
+            <span>Phần thưởng tính trên phần nợ vượt mức tối thiểu</span>
+            <strong className="text-warning">{usd(x.excess_bonus_usd)}</strong>
+          </div>
+          <div>
+            <span>Thế chấp bán kèm phần nợ vượt đó (đã đổi lấy việc xóa nợ cùng giá trị)</span>
+            <strong>{usd(x.excess_collateral_usd)}</strong>
+          </div>
+          <div>
+            <span>Hệ số sau thanh lý: thực tế / nếu chỉ trả mức tối thiểu</span>
+            <strong>
+              {d.hf.after_actual == null ? "hết nợ" : hf(d.hf.after_actual)} / {hf(d.hf.after_minimum)}
+            </strong>
+          </div>
+        </div>
       )}
-    </div>
+      {x.reachable && evidence.status === "ok" && <RuleScale rule={evidence.data.rule} />}
+      {evidence.status === "loading" && <Loading title="Đang đọc luật áp dụng cho vụ này" />}
+      {evidence.status === "error" && <ErrorState error={evidence.error} onRetry={evidence.retry} title="Không tải được phần luật" />}
+      <div className="lx-section">
+        <Head kind="assumed" eyebrow="CÓ THỂ TRÁNH ĐƯỢC KHÔNG?" title="Mọi cách riêng lẻ, tính tại đúng thời điểm giao dịch" />
+        {d.rescue.some((r) => r.reachable) ? <RescueTable rows={d.rescue} /> : <p className="lx-muted">Không có cách đơn lẻ nào đưa hệ số về 1,0.</p>}
+      </div>
+    </>
   );
 }
 
-function RescueSection({ d }: { d: CaseDetail }) {
-  const options = d.rescue.filter((r) => r.reachable);
-  const best = options[0];
+/** Caveats that used to sit in the middle of the story. */
+function CaseNotes({ goEvidence }: { goEvidence: () => void }) {
   return (
-    <div className="lx-section">
-      <Head
-        kind="assumed"
-        eyebrow="CÓ THỂ TRÁNH ĐƯỢC KHÔNG?"
-        title={best ? `Chỉ cần ${best.kind === "top_up" ? "nạp thêm" : "trả bớt"} khoảng ${usd(best.amount_usd)}` : "Không có cách đơn lẻ nào đưa hệ số về 1,0"}
-        description="Mỗi hàng là một cách riêng lẻ, tính tại đúng thời điểm giao dịch (đáy của đợt giảm giá). Người hành động sớm hơn sẽ cần ít hơn."
-      />
-      {options.length > 0 && <RescueTable rows={d.rescue} />}
-      <p className="lx-legend">
-        Tiền nạp thêm vẫn là của người vay, còn phần thưởng là giá trị mất đi, nên đây không phải phép so sánh chi phí. Chưa tính giới hạn nạp/vay của thị
-        trường và số dư ví của người vay.
-      </p>
-    </div>
+    <ul className="lx-notes">
+      <li>
+        <b>Nguyên nhân là suy luận.</b> Nó dựa trên hai lần đọc giá (cuối khối trước và lúc giao dịch), không phải điều hợp đồng tự ghi lại.{" "}
+        <SeeEvidence onOpen={goEvidence}>Bảng giá và lệnh để tự đọc lại</SeeEvidence>
+      </li>
+      <li>
+        <b>“Mức tối thiểu” là một định nghĩa.</b> Nó là lượng nợ ít nhất để hệ số về đúng 1,0. Đây là thước đo để mô tả, không phải kết luận ai đúng ai sai. Chọn đích khác (ví dụ 1,05) thì
+        mức tối thiểu và phần thừa đổi theo.
+      </li>
+      <li>
+        <b>Hai cách đọc cùng một con số.</b> Từ phía người vay: phần thưởng tính trên phần nợ vượt mức tối thiểu là giá trị họ phải nhượng thêm. Từ phía luật: người thanh lý trả trong
+        giới hạn được phép, và mức tối thiểu đưa hệ số về đúng 1,0 sẽ để vị thế đứng sát ngưỡng, có thể bị thanh lý lại ngay. Aave V4 chủ ý nhắm hệ số cao hơn 1,0 vì lý do này.
+      </li>
+      <li>
+        <b>Phương án cứu tính tại đáy.</b> Mỗi cách là riêng lẻ, tính tại đúng thời điểm giao dịch (đáy của đợt giảm giá); người hành động sớm hơn sẽ cần ít hơn. Tiền nạp thêm vẫn là
+        của người vay, còn phần thưởng là giá trị mất đi, nên đây không phải phép so sánh chi phí. Chưa tính giới hạn nạp/vay của thị trường và số dư ví của người vay.
+      </li>
+      <li>
+        <b>Hình cột ở bước ① và ②</b> dùng số dư cuối khối trước, nhân với giá cuối khối trước (bước ①) hoặc giá giao dịch thấy (bước ②). Vùng màu ở biểu đồ hệ số (1,0 và 1,1) là quy
+        ước của công cụ; ngưỡng thanh lý thật là 1,0.
+      </li>
+    </ul>
   );
 }
 
@@ -488,14 +543,6 @@ function Flow({ d, evidence, goEvidence }: { d: CaseDetail; evidence: Retryable<
   );
 }
 
-/** "ngang" when the difference is within `tol`; a tiny gap is not a direction. */
-const trend = (v4: number | null | undefined, v3: number | null | undefined, tol: number) =>
-  v4 == null || v3 == null ? "không so được" : Math.abs(v4 - v3) <= tol ? "ngang" : v4 < v3 ? "thấp hơn" : "cao hơn";
-const RATE_TOL = 0.05; // percentage points
-const LOSS_TOL = 0.01; // share of the V3 amount
-const rateTrend = (s: V4Spoke) => trend(s.rate_v4_pct, s.rate_v3_pct, RATE_TOL);
-const lossTrend = (s: V4Spoke) => trend(s.loss_v4_usd, s.loss_v3_usd, LOSS_TOL * Math.abs(s.loss_v3_usd ?? 0));
-
 function Pair({ a, b, fmt }: { a: number | null | undefined; b: number | null | undefined; fmt: (v: number | null | undefined) => string }) {
   return (
     <span className="lx-pair">
@@ -513,6 +560,9 @@ function V4Tab({ state, onRetry, goEvidence }: { state: Async<CaseV4>; onRetry: 
   const ok = spokes.filter((s): s is V4Spoke => !s.skipped);
   const count = (pick: (s: V4Spoke) => string, word: string) => ok.filter((s) => pick(s) === word).length;
   const disagree = ok.some((s) => rateTrend(s) !== lossTrend(s));
+  const dots = ok.flatMap((s) =>
+    s.loss_v3_usd == null || s.loss_v4_usd == null ? [] : [{ name: s.spoke, v3: s.loss_v3_usd, v4: s.loss_v4_usd, note: lossTrend(s) }],
+  );
   return (
     <div className="v4-comparison">
       <Head
@@ -521,6 +571,15 @@ function V4Tab({ state, onRetry, goEvidence }: { state: Async<CaseV4>; onRetry: 
         title="Cùng vị thế, luật của từng thị trường con V4"
         description={`Mô phỏng đặt vị thế này vào luật của mọi thị trường con (spoke) của V4 nhận ${collateral} làm thế chấp. Đây là kịch bản giả định, không phải điều đã xảy ra, và bảng dưới không đưa ra phán quyết “tốt hơn” hay “kém hơn” vì mỗi thước đo cho một bức tranh khác nhau.`}
       />
+      {spokes.length > 0 && <p className="lx-story-lead">{v4Headline(spokes)}</p>}
+      {dots.length > 0 && (
+        <div className="lx-section">
+          <h3>
+            Tổng phần thưởng theo từng <Term id="spoke">thị trường con</Term>: V3 → V4
+          </h3>
+          <DotPlot rows={dots} fmt={(v) => usd(v, 0)} label="Tổng phần thưởng người vay phải trả, V3 so với V4, theo từng thị trường con" />
+        </div>
+      )}
       {spokes.length === 0 ? (
         <p className="lx-muted">Chưa có thị trường con V4 nào nhận {collateral} làm thế chấp.</p>
       ) : (

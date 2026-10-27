@@ -94,6 +94,9 @@ export default function Home({ connected }: { connected: string }) {
                 Dùng địa chỉ đang chọn trong ví
               </button>
             )}
+            <button onClick={() => navigate("/learn")} style={{ marginRight: 16 }}>
+              Mới làm quen? Thanh lý là gì
+            </button>
             <button onClick={() => navigate("/case", caseParams(SAMPLE_CASE))}>Xem một ca thật làm ví dụ</button>
           </span>
         </div>
@@ -120,6 +123,16 @@ export default function Home({ connected }: { connected: string }) {
       </section>
 
       <section className="content landing-content">
+        <Callout
+          title="Chưa rõ thanh lý là gì?"
+          action={
+            <Button kind="secondary" onClick={() => navigate("/learn")}>
+              Xem giải thích bằng hình →
+            </Button>
+          }
+        >
+          Kéo thử giá thế chấp và xem hệ số an toàn, người thanh lý và phần thưởng hoạt động ra sao, với một ví dụ tự đặt.
+        </Callout>
         <div className="new-user-guide">
           <span>Bắt đầu nhanh</span>
           <div>

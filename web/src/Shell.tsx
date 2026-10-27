@@ -5,6 +5,7 @@ import { navigate } from "./router";
 import { Badge, ModalShell } from "./ui";
 
 const NAV = [
+  { id: "learn", label: "Thanh lý là gì?", to: "/learn", paths: ["/learn"] },
   { id: "lookup", label: "Tra cứu", to: "/", paths: ["/", "/lookup", "/case"] },
   { id: "wallet", label: "Hồ sơ ví", to: "/wallet", paths: ["/wallet"] },
   { id: "simulate", label: "Mô phỏng V4", to: "/simulate", paths: ["/simulate"] },

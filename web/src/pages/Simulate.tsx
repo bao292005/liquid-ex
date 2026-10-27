@@ -5,6 +5,7 @@ import { useAsync } from "../hooks";
 import { navigate, useRoute } from "../router";
 import { SAMPLE_V4_WALLET } from "../samples";
 import { Badge, Button, Callout, Card, CopyCmd, Disclosure, ErrorState, ExtLink, Field, KindBadge, Loading, Metric, PageShell, SectionTitle, Select, Slider } from "../ui";
+import { Term } from "../story";
 import { RescueTable } from "./Case";
 
 const TARGETS = ["1.0", "1.1", "1.2", "1.5", "2.0"];
@@ -173,10 +174,10 @@ function Panel({ address, pos }: { address: string; pos: V4Position }) {
         </div>
       )}
       <div className="metric-grid four">
-        <Metric label="Hệ số an toàn hiện tại" value={hf(pos.hf, 3)} tone={pos.hf != null && pos.hf < 1.1 ? "warning" : "neutral"} note={pos.verified ? "Đã khớp từng chữ số với hợp đồng" : "Chưa khớp hợp đồng"} />
+        <Metric label={<><Term id="hf">Hệ số an toàn</Term> hiện tại</>} value={hf(pos.hf, 3)} tone={pos.hf != null && pos.hf < 1.1 ? "warning" : "neutral"} note={pos.verified ? "Đã khớp từng chữ số với hợp đồng" : "Chưa khớp hợp đồng"} />
         <Metric label="Thế chấp" value={usd(pos.collateral_usd)} />
         <Metric label="Nợ" value={usd(pos.debt_usd)} />
-        <Metric label="Mục tiêu của thị trường con" value={hf(pos.target_hf, 3)} note="Hệ số mà V4 đưa ví về nếu thanh lý" />
+        <Metric label={<>Mục tiêu của <Term id="spoke">thị trường con</Term></>} value={hf(pos.target_hf, 3)} note="Hệ số mà V4 đưa ví về nếu thanh lý" />
       </div>
 
       {!pos.has_debt ? (
@@ -331,7 +332,7 @@ function LiquidationCard({ l }: { l: Extract<NonNullable<Simulation["liquidation
       <h3>Nếu bị thanh lý trong kịch bản này</h3>
       <p>
         Người thanh lý trả <b>{amount(l.debt_repaid)}</b> {l.debt_symbol} nợ và lấy <b>{amount(l.collateral_removed)}</b> {l.collateral_symbol} thế chấp (khoảng{" "}
-        {usd(l.collateral_usd)}), tức thưởng khoảng <b>{pct(l.bonus_pct)}</b>.{" "}
+        {usd(l.collateral_usd)}), tức <Term id="bonus">thưởng thanh lý</Term> khoảng <b>{pct(l.bonus_pct)}</b>.{" "}
         {l.bad_debt
           ? ""
           : l.fully_closed

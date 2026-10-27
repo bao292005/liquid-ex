@@ -736,3 +736,111 @@ td.lx-mono .lx-muted { font-size: 12px; margin-top: 3px; }
   .event-timeline > div { flex-direction: row; gap: 12px; }
   .event-timeline span { padding-top: 3px; }
 }
+
+/* ---- Plain-language layer (2026-10-24): glossary terms, story steps, hand-written SVG visuals ---- */
+.lx-term { position: relative; border-bottom: 1px dotted var(--cyan); cursor: help; outline: none; }
+.lx-term:focus-visible { box-shadow: 0 0 0 2px rgba(34,211,238,.35); border-radius: 3px; }
+.lx-term-tip { position: absolute; left: 0; top: calc(100% + 8px); z-index: 30; width: max-content; max-width: min(320px, 80vw); padding: 10px 12px; border: 1px solid var(--border-strong); border-radius: 10px; background: var(--surface-3); color: var(--text); font-size: 13px; font-weight: 400; line-height: 1.55; text-transform: none; letter-spacing: 0; white-space: normal; text-align: left; box-shadow: 0 10px 30px rgba(0,0,0,.45); opacity: 0; visibility: hidden; pointer-events: none; transition: opacity .12s; }
+.lx-term-tip b { color: var(--cyan); font-weight: 600; }
+.lx-term:hover .lx-term-tip, .lx-term:focus .lx-term-tip { opacity: 1; visibility: visible; }
+
+.lx-fill-safe { fill: var(--safe); background: var(--safe); }
+.lx-fill-warning { fill: var(--warning); background: var(--warning); }
+.lx-fill-danger { fill: var(--danger); background: var(--danger); }
+.lx-fill-violet { fill: var(--violet); background: var(--violet); }
+.lx-fill-cyan { fill: var(--cyan); background: var(--cyan); }
+.lx-fill-debt { fill: rgba(34,211,238,.45); background: rgba(34,211,238,.45); }
+.lx-fill-track { fill: var(--surface-3); }
+
+.lx-cols { display: grid; gap: 10px; min-width: 0; }
+.lx-cols-plot { height: 180px; padding: 0 4px; border-bottom: 1px solid var(--border-strong); }
+.lx-cols-plot svg { width: 100%; height: 100%; display: block; overflow: visible; }
+.lx-cols-labels { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; text-align: center; font-size: 13px; color: var(--muted); }
+.lx-cols-labels b { display: block; margin-top: 2px; color: var(--text); font-size: 15px; font-weight: 600; }
+.lx-cols-hf { font-size: 14px; text-align: center; }
+.lx-cols-hf b { font-size: 16px; }
+.lx-cols-caption { margin: 0; color: var(--muted); font-size: 13px; text-align: center; }
+
+.lx-flow { display: grid; gap: 10px; margin: 12px 0; }
+.lx-flow-total { display: flex; justify-content: space-between; gap: 12px; font-size: 14px; color: var(--muted); }
+.lx-flow-total b { color: var(--text); }
+.lx-flow-bar { width: 100%; height: 28px; display: block; border-radius: 6px; overflow: hidden; }
+.lx-flow-legend { display: flex; flex-wrap: wrap; gap: 8px 22px; font-size: 14px; color: var(--muted); }
+.lx-flow-legend > div { display: flex; align-items: center; gap: 8px; }
+.lx-flow-legend b { color: var(--text); font-weight: 600; }
+.lx-swatch { display: inline-block; flex: none; width: 12px; height: 12px; border-radius: 3px; }
+
+.lx-bars { display: grid; gap: 10px; margin: 12px 0; }
+.lx-bars-row { display: grid; grid-template-columns: minmax(150px, 220px) 1fr auto; gap: 14px; align-items: center; font-size: 14px; color: var(--muted); }
+.lx-bars-row svg { width: 100%; height: 16px; display: block; border-radius: 4px; overflow: hidden; }
+.lx-bars-row b { color: var(--text); font-weight: 600; white-space: nowrap; }
+
+.lx-zone.safe { fill: rgba(61,220,151,.06); }
+.lx-zone.danger { fill: rgba(255,181,71,.09); }
+.lx-zone.liquidated { fill: rgba(255,92,122,.1); }
+.lx-zone-legend { display: flex; flex-wrap: wrap; gap: 8px 20px; margin: 10px 0 0; font-size: 13px; color: var(--muted); }
+.lx-zone-legend span { display: inline-flex; align-items: center; gap: 8px; }
+.lx-zone-swatch { display: inline-block; width: 14px; height: 10px; border-radius: 2px; border: 1px solid var(--border-strong); }
+.lx-zone-swatch.safe { background: rgba(61,220,151,.25); }
+.lx-zone-swatch.danger { background: rgba(255,181,71,.3); }
+.lx-zone-swatch.liquidated { background: rgba(255,92,122,.32); }
+
+.lx-dot.neutral { background: var(--muted); }
+.lx-dot.violet { background: var(--violet); }
+.lx-dot.big-ish { width: 12px; height: 12px; }
+.lx-dotplot { display: grid; gap: 12px; margin: 12px 0 20px; }
+.lx-dotplot-legend { display: flex; gap: 20px; font-size: 13px; color: var(--muted); }
+.lx-dotplot-legend span { display: inline-flex; align-items: center; gap: 8px; }
+.lx-dotplot-legend .lx-dot { position: static; transform: none; }
+.lx-dotplot-row { display: grid; grid-template-columns: minmax(120px, 180px) 1fr minmax(140px, auto); gap: 14px; align-items: center; font-size: 14px; color: var(--muted); }
+.lx-dotplot-row > span:first-child { display: grid; }
+.lx-dotplot-row > span:first-child b { color: var(--text); font-weight: 600; }
+.lx-dotplot-row small { font-size: 12px; color: var(--muted-2); }
+.lx-dotplot-track { position: relative; height: 20px; border-radius: 10px; background: var(--surface-2); }
+.lx-dotplot-track svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.lx-dotplot-track .lx-dot { top: 50%; }
+.lx-dotplot-link { stroke-width: 3; vector-effect: non-scaling-stroke; stroke: var(--muted-2); }
+.lx-dotplot-link.safe { stroke: var(--safe); }
+.lx-dotplot-link.danger { stroke: var(--danger); }
+.lx-dotplot-values { white-space: nowrap; text-align: right; }
+.lx-dotplot-values b { color: var(--text); }
+.lx-dotplot-axis { display: flex; justify-content: space-between; margin-left: calc(min(180px, 30%) + 14px); font-size: 12px; color: var(--muted-2); }
+
+.lx-story-lead { margin: 4px 0 22px; padding: 16px 18px; border-left: 3px solid var(--cyan); border-radius: 0 12px 12px 0; background: rgba(34,211,238,.05); color: var(--text); font-size: 17px; line-height: 1.6; max-width: 920px; }
+.lx-story { list-style: none; margin: 0; padding: 0; display: grid; gap: 16px; }
+.lx-step { padding: 18px 20px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); }
+.lx-step-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+.lx-step-head > i { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: rgba(124,92,255,.18); color: var(--violet); font-style: normal; font-weight: 700; font-size: 14px; }
+.lx-step-head h3 { margin: 0; font-size: 17px; flex: 1; min-width: 180px; }
+.lx-step-body { display: grid; gap: 12px; min-width: 0; }
+.lx-step-body .lx-cols { max-width: 420px; }
+.cause-card.lx-cause-compact { margin: 0; padding: 14px 16px; }
+.lx-moves { margin: 6px 0; padding-left: 18px; display: grid; gap: 4px; font-size: 14px; }
+.lx-rescue-best { margin: 0; padding: 12px 14px; border-radius: 10px; background: rgba(61,220,151,.06); border: 1px solid rgba(61,220,151,.25); font-size: 14px; line-height: 1.6; }
+.lx-notes { margin: 6px 0; padding-left: 18px; display: grid; gap: 8px; color: var(--muted); font-size: 14px; line-height: 1.6; }
+
+.lx-learn-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
+.lx-learn-grid { display: grid; grid-template-columns: 1.2fr 1fr; gap: 32px; align-items: start; margin-top: 18px; }
+.lx-learn-hf { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin: 18px 0 6px; font-size: 14px; }
+.lx-learn-hf strong { font-size: 34px; font-weight: 700; }
+.lx-learn-liq { margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--border-strong); }
+.lx-learn-liq h3 { margin: 0 0 6px; font-size: 18px; }
+.lx-learn-calm { margin-top: 18px; }
+.lx-concepts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin-bottom: 28px; }
+.lx-concepts h3 { margin: 0 0 8px; font-size: 16px; }
+.lx-concepts p { margin: 0; color: var(--muted); font-size: 14px; line-height: 1.6; }
+
+@media (max-width: 1050px) { .lx-concepts { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 760px) {
+  .lx-learn-grid { grid-template-columns: 1fr; gap: 20px; }
+  .lx-learn-head { flex-direction: column; }
+  .lx-concepts { grid-template-columns: 1fr; }
+  .lx-bars-row { grid-template-columns: 1fr auto; }
+  .lx-bars-row > span { grid-column: 1 / -1; }
+  .lx-dotplot-row { grid-template-columns: 1fr auto; }
+  .lx-dotplot-track { grid-column: 1 / -1; grid-row: 2; }
+  .lx-dotplot-axis { margin-left: 0; }
+  .lx-step { padding: 14px; }
+  .lx-story-lead { font-size: 16px; }
+  .lx-term-tip { max-width: 72vw; }
+}

@@ -1,4 +1,5 @@
 import { useId } from "react";
+import { ZONE_LABEL, hfZones, type Zone } from "./explain";
 import { hf as fmtHf } from "./format";
 import type { Tone } from "./ui";
 
@@ -55,6 +56,7 @@ export function HfChart({
   const thresholdY = sy(1);
 
   return (
+    <>
     <div className="lx-chart" role="img" aria-label={label}>
       <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none">
         <defs>
@@ -63,6 +65,9 @@ export function HfChart({
             <stop offset="100%" stopColor="#7c5cff" stopOpacity="0" />
           </linearGradient>
         </defs>
+        {hfZones(yMin, yMax).map((z) => (
+          <rect key={z.zone} x="0" width={W} y={sy(z.to)} height={Math.max(0, sy(z.from) - sy(z.to))} className={`lx-zone ${z.zone}`} />
+        ))}
         <line x1="0" x2={W} y1={thresholdY} y2={thresholdY} className="lx-threshold" />
         {area && <path d={area} fill={`url(#${gradient})`} />}
         {points.length > 1 && <path d={line} className="lx-line" />}
@@ -85,5 +90,14 @@ export function HfChart({
         <span>{right}</span>
       </div>
     </div>
+    <div className="lx-zone-legend">
+        {(Object.keys(ZONE_LABEL) as Zone[]).map((z) => (
+          <span key={z}>
+            <i className={`lx-zone-swatch ${z}`} />
+            {ZONE_LABEL[z]}
+          </span>
+        ))}
+    </div>
+    </>
   );
 }
