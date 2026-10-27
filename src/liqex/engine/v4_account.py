@@ -20,6 +20,7 @@ from dataclasses import dataclass, replace
 from liqex.engine.math import RAY, WAD, bps_to_wad, div_up, mul_div_down
 from liqex.engine.v4_liquidation import (
     HubPreview,
+    MustNotLeaveDust,
     V4LiquidationInputs,
     amount_restored,
     calculate_liquidation_amounts,
@@ -390,6 +391,10 @@ class LiquidationResult:
     """The last collateral is gone and debt remains: the spoke books the rest as a deficit."""
     unpaid_value: int = 0
     """Value (1e26 per USD) of debt left behind when ``bad_debt``; nobody pays it."""
+    premium_unverified: bool = False
+    """The wallet carries a risk premium or premium debt. The premium branch has never been checked
+    against a real event (Gate 2 and Gate 5 saw none), and the spoke's risk-premium refresh after
+    the liquidation is not modelled. See B2b in ``docs/ton-dong.md``."""
 
     @property
     def realised_bonus_rate(self) -> float:
@@ -407,14 +412,109 @@ def default_pair(pos: V4Position) -> tuple[int, int] | None:
     return best_c.reserve_id, best_d.reserve_id
 
 
+class NotLiquidatable(ValueError):
+    """The liquidation call would revert (or there is nothing to liquidate); the position is unchanged.
+
+    ``reason`` is one of ``no_debt``, ``healthy``, ``no_pair``, ``same_reserve``,
+    ``not_supplied``, ``not_collateral``, ``not_borrowed``, ``zero_ask``, ``must_not_leave_dust``.
+    """
+
+    def __init__(self, reason: str, message: str) -> None:
+        super().__init__(f"{reason}: {message}")
+        self.reason = reason
+
+
+def _has_premium(pos: V4Position) -> bool:
+    return pos.risk_premium > 0 or any(
+        h.premium_shares > 0 or h.premium_offset_ray != 0 for h in pos.holdings
+    )
+
+
+def _write_off_debts(pos: V4Position) -> V4Position:
+    """``LiquidationLogic.notifyReportDeficit``: every borrowed reserve is cleared, premium included.
+
+    ``calculatePremiumDelta`` with ``drawnSharesTaken = drawnShares``, ``riskPremium = 0`` and the
+    whole premium restored gives new premium shares 0 and new offset 0; the borrow flag goes off
+    and the user's risk premium becomes 0.
+    """
+    return replace(
+        pos,
+        holdings=tuple(
+            replace(h, drawn_shares=0, premium_shares=0, premium_offset_ray=0, is_borrowing=False)
+            if h.is_borrowing
+            else h
+            for h in pos.holdings
+        ),
+        risk_premium=0,
+    )
+
+
+def liquidate_and_apply(
+    pos: V4Position,
+    collateral_id: int | None = None,
+    debt_id: int | None = None,
+    ask: int = MAX_UINT,
+) -> tuple[LiquidationResult, V4Position]:
+    """One ``liquidationCall`` and the wallet it leaves behind (``LiquidationLogic.liquidateUser``).
+
+    Without a pair, :func:`default_pair` picks it. The new position has:
+
+    * collateral: ``suppliedShares`` minus every share taken (the liquidator's and the protocol
+      fee), assets re-read through the same hub preview; the collateral flag stays on even when
+      the balance is zero, as in ``_liquidateCollateral``;
+    * debt: drawn shares minus those liquidated, premium updated by ``calculatePremiumDelta``;
+      the borrow flag goes off when no drawn shares are left (``_liquidateDebt``);
+    * a deficit (``_evaluateDeficit``): all borrowed reserves are written off and the risk premium
+      is 0 (``notifyReportDeficit``). The result keeps ``health_factor_after`` and
+      ``unpaid_value`` from just before the write-off.
+
+    The hub preview is reused as is: the liquidation itself moves the hub's totals a little, which
+    is not modelled. ``chain`` is cleared because the new state was not read from chain.
+
+    Raises :class:`NotLiquidatable` when the real call would revert or HF >= 1.
+    """
+    acct = account(pos)
+    if not acct.has_debt:
+        raise NotLiquidatable("no_debt", "the wallet has no debt")
+    if acct.health_factor >= WAD:
+        raise NotLiquidatable("healthy", f"health factor {acct.health_factor} is not below 1")
+    if collateral_id is None or debt_id is None:
+        pair = default_pair(pos)
+        if pair is None:
+            raise NotLiquidatable("no_pair", "no counting collateral or no borrowed reserve")
+        collateral_id = pair[0] if collateral_id is None else collateral_id
+        debt_id = pair[1] if debt_id is None else debt_id
+    if collateral_id == debt_id:
+        raise NotLiquidatable("same_reserve", "collateral and debt are the same reserve")
+    if ask == 0:
+        raise NotLiquidatable("zero_ask", "debtToCover is 0 (InvalidDebtToCover)")
+    c, d = pos.holding(collateral_id), pos.holding(debt_id)
+    if c.supplied_shares == 0:
+        raise NotLiquidatable("not_supplied", f"{c.symbol} has no supplied shares")
+    if d.drawn_shares == 0:
+        raise NotLiquidatable("not_borrowed", f"{d.symbol} has no drawn shares")
+    if not c.is_collateral or c.collateral_factor == 0:
+        raise NotLiquidatable("not_collateral", f"{c.symbol} is not enabled as collateral")
+    try:
+        return _liquidate(pos, acct, c, d, ask)
+    except MustNotLeaveDust as exc:
+        raise NotLiquidatable("must_not_leave_dust", str(exc)) from exc
+
+
 def simulate_liquidation(
     pos: V4Position, collateral_id: int, debt_id: int
 ) -> LiquidationResult | None:
     """The contract's own liquidation maths for an unbounded ask, or ``None`` if HF >= 1."""
-    acct = account(pos)
-    if not acct.has_debt or acct.health_factor >= WAD or collateral_id == debt_id:
+    try:
+        result, _ = liquidate_and_apply(pos, collateral_id, debt_id, MAX_UINT)
+    except NotLiquidatable:
         return None
-    c, d = pos.holding(collateral_id), pos.holding(debt_id)
+    return result
+
+
+def _liquidate(
+    pos: V4Position, acct: V4Account, c: V4Holding, d: V4Holding, ask: int
+) -> tuple[LiquidationResult, V4Position]:
     cfg = V4LiquidationConfig(
         target_health_factor=pos.target_health_factor,
         health_factor_for_max_bonus=pos.health_factor_for_max_bonus,
@@ -436,7 +536,7 @@ def simulate_liquidation(
         collateral_price=c.price,
         debt_price=d.price,
         config=cfg,
-        debt_to_cover=MAX_UINT,
+        debt_to_cover=ask,
         premium_shares=d.premium_shares,
         premium_offset_ray=d.premium_offset_ray,
         risk_premium=pos.risk_premium,
@@ -450,13 +550,15 @@ def simulate_liquidation(
         supplied_shares=new_supplied,
         collateral_assets=c.hub.remove_by_shares(new_supplied) if new_supplied else 0,
     )
+    new_drawn = d.drawn_shares - amounts.drawn_shares_to_liquidate
     new_d = replace(
         d,
-        drawn_shares=d.drawn_shares - amounts.drawn_shares_to_liquidate,
+        drawn_shares=new_drawn,
         premium_shares=d.premium_shares + shares_delta,
         premium_offset_ray=d.premium_offset_ray + offset_delta,
+        is_borrowing=d.is_borrowing and new_drawn > 0,  # ``_liquidateDebt`` L518-520
     )
-    after_pos = _replace_holding(_replace_holding(pos, new_c), new_d)
+    after_pos = replace(_replace_holding(_replace_holding(pos, new_c), new_d), chain=None)
     after = account(after_pos)
 
     # ``LiquidationLogic._evaluateDeficit``: collateral position empty, no other collateral left,
@@ -469,7 +571,7 @@ def simulate_liquidation(
 
     repaid = amount_restored(amounts, d.drawn_index)
     removed = c.hub.remove_by_shares(amounts.collateral_shares_to_liquidate)
-    return LiquidationResult(
+    result = LiquidationResult(
         collateral_reserve_id=c.reserve_id,
         debt_reserve_id=d.reserve_id,
         collateral_symbol=c.symbol,
@@ -484,4 +586,6 @@ def simulate_liquidation(
         fully_closed=not after.has_debt,
         bad_debt=bad_debt,
         unpaid_value=(after.debt_value_ray // RAY) if bad_debt else 0,
+        premium_unverified=_has_premium(pos),
     )
+    return result, (_write_off_debts(after_pos) if bad_debt else after_pos)

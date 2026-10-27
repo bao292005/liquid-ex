@@ -14,6 +14,7 @@ import pytest
 from liqex.engine.math import RAY, WAD
 from liqex.engine.v4_account import (
     MAX_UINT,
+    NotLiquidatable,
     V4Holding,
     V4Position,
     account,
@@ -21,6 +22,7 @@ from liqex.engine.v4_account import (
     borrow_count,
     default_pair,
     fall_to_liquidation,
+    liquidate_and_apply,
     repay_for_target,
     rise_to_liquidation,
     shocked,
@@ -260,6 +262,143 @@ class TestLiquidation:
         pos = position(weth(rid=0, amount=1), weth(rid=2, amount=9), usdc_debt(rid=1, amount=5_000))
         assert default_pair(pos) == (2, 1)
         assert default_pair(position(weth())) is None
+
+
+class TestLiquidateAndApply:
+    """``liquidate_and_apply``: one liquidation and the wallet it leaves behind."""
+
+    def _stressed(self):
+        return shocked(base(), {0: 9_000})  # HF 0.96, plenty of collateral
+
+    def _check_step(self, before, r, after):
+        c0, c1 = before.holding(r.collateral_reserve_id), after.holding(r.collateral_reserve_id)
+        d0, d1 = before.holding(r.debt_reserve_id), after.holding(r.debt_reserve_id)
+        # 1:1 hub: shares and assets move together, fee included in what leaves the wallet
+        assert c1.supplied_shares == c0.supplied_shares - r.collateral_removed >= 0
+        assert c1.collateral_assets == c1.supplied_shares
+        if not r.bad_debt:
+            assert d0.debt_ray() - d1.debt_ray() == r.debt_repaid * RAY
+            assert d1.drawn_shares >= 0 and d1.debt_ray() >= 0
+            acct = account(after)
+            assert r.health_factor_after == (acct.health_factor if acct.has_debt else None)
+
+    def test_result_is_identical_to_simulate_liquidation(self):
+        r, _ = liquidate_and_apply(self._stressed(), 0, 1)
+        assert r == simulate_liquidation(self._stressed(), 0, 1)
+
+    def test_new_position_reflects_the_amounts_and_matches_account(self):
+        pos = self._stressed()
+        r, after = liquidate_and_apply(pos, 0, 1)
+        self._check_step(pos, r, after)
+        assert after.holding(1).is_borrowing and after.holding(0).is_collateral
+        assert after.chain is None
+        assert account(after).health_factor == pytest.approx(1.1 * WAD, abs=3 * 10**15)
+
+    def test_value_lost_minus_debt_repaid_is_the_bonus(self):
+        r, _ = liquidate_and_apply(self._stressed(), 0, 1)
+        bonus = r.debt_value * (r.bonus_bps - 10_000) // 10_000
+        assert r.collateral_value - r.debt_value > 0
+        # collateral is floored and repayment rounded up: a few millionths of a dollar apart
+        assert abs((r.collateral_value - r.debt_value) - bonus) <= 3 * 10**20
+
+    def test_default_pair_is_used_when_no_reserves_are_given(self):
+        r, _ = liquidate_and_apply(self._stressed())
+        assert (r.collateral_reserve_id, r.debt_reserve_id) == (0, 1)
+
+    def test_healthy_wallet_is_reported_and_left_alone(self):
+        pos = base()
+        with pytest.raises(NotLiquidatable) as e:
+            liquidate_and_apply(pos, 0, 1)
+        assert e.value.reason == "healthy" and pos == base()
+        with pytest.raises(NotLiquidatable) as e:
+            liquidate_and_apply(position(weth()), 0, 1)
+        assert e.value.reason == "no_debt"
+
+    def test_applying_after_reaching_the_target_changes_nothing(self):
+        _, after = liquidate_and_apply(self._stressed(), 0, 1)
+        with pytest.raises(NotLiquidatable) as e:
+            liquidate_and_apply(after, 0, 1)
+        assert e.value.reason == "healthy"
+
+    @pytest.mark.parametrize(
+        ("pos_fn", "ids", "ask", "reason"),
+        [
+            (lambda: shocked(base(), {0: 9_000}), (0, 0), MAX_UINT, "same_reserve"),
+            (lambda: shocked(base(), {0: 9_000}), (0, 1), 0, "zero_ask"),
+            (lambda: shocked(base(), {0: 9_000}), (1, 0), MAX_UINT, "not_supplied"),
+            (
+                lambda: shocked(position(weth(), usdc_debt(), replace(weth(rid=2), is_collateral=False)), {0: 9_000}),
+                (2, 1), MAX_UINT, "not_collateral",
+            ),
+            (
+                lambda: shocked(position(weth(), usdc_debt(), usdc_debt(rid=2, amount=0)), {0: 9_000}),
+                (0, 2), MAX_UINT, "not_borrowed",
+            ),
+            # a $300 ask would leave $900 (< $1,000 dust): full repayment is forced, the ask reverts
+            (lambda: shocked(position(weth(amount=1), usdc_debt(amount=1_200)), {0: 7_000}),
+             (0, 1), 300 * 10**6, "must_not_leave_dust"),
+        ],
+    )  # fmt: skip
+    def test_calls_the_contract_would_revert_are_refused(self, pos_fn, ids, ask, reason):
+        with pytest.raises(NotLiquidatable) as e:
+            liquidate_and_apply(pos_fn(), *ids, ask=ask)
+        assert e.value.reason == reason
+
+    def test_repeated_small_liquidations_climb_until_healthy(self):
+        pos = self._stressed()
+        ask = 1_000 * 10**6
+        steps, total_repaid, total_removed = 0, 0, 0
+        for _ in range(20):
+            if account(pos).health_factor >= WAD:
+                break
+            r, nxt = liquidate_and_apply(pos, 0, 1, ask=ask)
+            self._check_step(pos, r, nxt)
+            assert r.debt_repaid <= ask
+            assert r.health_factor_after > r.health_factor_before
+            total_repaid += r.debt_repaid
+            total_removed += r.collateral_removed
+            pos, steps = nxt, steps + 1
+        assert steps > 1 and account(pos).health_factor >= WAD
+        assert pos.holding(1).drawn_shares == 15_000 * 10**6 - total_repaid
+        assert pos.holding(0).supplied_shares == 10 * 10**18 - total_removed
+
+    def test_dust_close_out_turns_the_borrow_flag_off(self):
+        pos = shocked(position(weth(amount=1), usdc_debt(amount=1_200)), {0: 7_000})
+        r, after = liquidate_and_apply(pos, 0, 1)
+        assert r.fully_closed and not r.bad_debt
+        d = after.holding(1)
+        assert d.drawn_shares == 0 and not d.is_borrowing
+        assert not account(after).has_debt
+        assert after.holding(0).is_collateral and after.holding(0).supplied_shares > 0
+
+    def test_bad_debt_empties_collateral_and_writes_off_every_debt(self):
+        pos = shocked(
+            position(weth(), usdc_debt(), usdc_debt(rid=2, amount=100), risk_premium=0), {0: 7_500}
+        )
+        r, after = liquidate_and_apply(pos, 0, 1)
+        assert r.bad_debt and r.unpaid_value > 0
+        assert r == simulate_liquidation(pos, 0, 1)
+        c = after.holding(0)
+        assert c.supplied_shares == 0 and c.collateral_assets == 0 and c.is_collateral
+        for rid in (1, 2):
+            h = after.holding(rid)
+            assert h.drawn_shares == 0 and h.debt_ray() == 0 and not h.is_borrowing
+        assert not account(after).has_debt and after.risk_premium == 0
+        with pytest.raises(NotLiquidatable):
+            liquidate_and_apply(after, 0, 1)
+
+    def test_premium_wallet_is_flagged_unverified(self):
+        plain, _ = liquidate_and_apply(self._stressed(), 0, 1)
+        assert not plain.premium_unverified
+        pos = shocked(
+            position(weth(), usdc_debt(amount=14_000, premium_shares=1_000 * 10**6), risk_premium=1_000),
+            {0: 9_000},
+        )  # fmt: skip
+        r, after = liquidate_and_apply(pos, 0, 1)
+        assert r.premium_unverified
+        self._check_step(pos, r, after)
+        # premium is repaid before drawn debt (``_calculateDebtToLiquidate``)
+        assert after.holding(1).premium_debt_ray() < pos.holding(1).premium_debt_ray()
 
 
 @pytest.mark.network
