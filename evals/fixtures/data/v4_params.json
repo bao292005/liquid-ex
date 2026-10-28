@@ -1,0 +1,28 @@
+{
+  "block": 26170919,
+  "chain": 1,
+  "spokes": [
+    {
+      "spoke": "Main",
+      "target_health_factor": 1240000000000000000,
+      "health_factor_for_max_bonus": 900000000000000000,
+      "liquidation_bonus_factor": 9000,
+      "reserves": [
+        {"spoke": "Main", "reserve_id": 0, "underlying": "0x0000000000000000000000000000000000000001", "symbol": "WETH", "decimals": 18,
+         "collateral_factor": 8000, "max_liquidation_bonus": 10555, "liquidation_fee": 1000},
+        {"spoke": "Main", "reserve_id": 1, "underlying": "0x0000000000000000000000000000000000000002", "symbol": "USDC", "decimals": 6,
+         "collateral_factor": 0, "max_liquidation_bonus": 10555, "liquidation_fee": 0}
+      ]
+    },
+    {
+      "spoke": "BlueChip",
+      "target_health_factor": 1174000000000000000,
+      "health_factor_for_max_bonus": 900000000000000000,
+      "liquidation_bonus_factor": 9000,
+      "reserves": [
+        {"spoke": "BlueChip", "reserve_id": 0, "underlying": "0x0000000000000000000000000000000000000001", "symbol": "WETH", "decimals": 18,
+         "collateral_factor": 8000, "max_liquidation_bonus": 10444, "liquidation_fee": 1000}
+      ]
+    }
+  ]
+}

@@ -1,0 +1,92 @@
+{
+  "_doc": "Kịch bản FakeLLM cho --offline: mỗi bước là một phản hồi của model. {\"tool\",\"args\"} = gọi tool; {\"say\"} = câu trả lời cuối. Trong 'say', {{@đoạn nhãn}} được đổi thành {{fN}} của fact đầu tiên có nhãn chứa đoạn đó (không phân biệt hoa thường) trong kết quả tool.",
+  "gold_vi_bonus": [
+    {"tool": "explain_liquidation", "args": {"tx": "0x938df4dd32ef79315d915e25665a96294bdb34d4daabeb608ecbea31c6e4ef5f"}},
+    {"say": "Người vay mất phần thưởng thanh lý trị giá {{@Liquidation bonus value}}, tính trên khoản nợ đã trả {{@Debt value repaid}}."}
+  ],
+  "gold_en_bonus": [
+    {"tool": "explain_liquidation", "args": {"tx": "0x938df4dd32ef79315d915e25665a96294bdb34d4daabeb608ecbea31c6e4ef5f"}},
+    {"say": "The liquidation bonus was {{@Liquidation bonus value}} on a repaid debt of {{@Debt value repaid}}."}
+  ],
+  "gold_vi_minimum": [
+    {"tool": "explain_liquidation", "args": {"tx": "0x938df4dd32ef79315d915e25665a96294bdb34d4daabeb608ecbea31c6e4ef5f"}},
+    {"say": "Có. Nợ đã trả bằng {{@percent of the least amount}} mức tối thiểu cần để khôi phục sức khỏe vị thế, nên phần thưởng dư là {{@Excess bonus}}."}
+  ],
+  "capo_vi_oracle_vs_true": [
+    {"tool": "explain_liquidation", "args": {"tx": "0x9064b507f16bd8b85fb5aea0185153b01fa23b3205f7153f986e5107ce988a9c"}},
+    {"say": "Theo oracle, HF tại thời điểm thanh lý là {{@Health factor at the liquidation transaction}} nên vị thế bị thanh lý. Nhưng {{@Assets whose oracle rate deviated}} tài sản có tỷ giá oracle lệch khỏi tỷ giá thật, và {{@Assets whose deviation made}} trong số đó khiến vụ này thanh lý oan: với tỷ giá thật, vị thế sẽ không bị thanh lý."}
+  ],
+  "capo_vi_incident_count": [
+    {"tool": "get_research_findings", "args": {"topic": "capo"}},
+    {"say": "Trong {{@Liquidations examined}} ca được xem xét có {{@that were wrongful}} ca thanh lý oan, với nợ đã trả {{@Debt repaid in the wrongful}} và thưởng thanh lý {{@Bonus taken}}."}
+  ],
+  "v4w_vi_positions": [
+    {"tool": "get_positions", "args": {"address": "0xdcb1f9dff7860a9f4df3f3eb944a9a74c6fb42b6"}},
+    {"say": "Ở spoke Main, HF hiện tại là {{@Main: health factor}}, tài sản thế chấp {{@Main: collateral value}}, nợ {{@Main: debt value}}."}
+  ],
+  "v4w_vi_distance": [
+    {"tool": "liquidation_distance", "args": {"address": "0xdcb1f9dff7860a9f4df3f3eb944a9a74c6fb42b6", "spoke": "Main"}},
+    {"say": "HF hiện tại là {{@Main: health factor now}}. Giá toàn bộ tài sản thế chấp cùng thay đổi {{@all collateral falling together}} (số âm là giảm) thì vị thế bắt đầu bị thanh lý."}
+  ],
+  "v4w_vi_rescue": [
+    {"tool": "rescue_options", "args": {"address": "0xdcb1f9dff7860a9f4df3f3eb944a9a74c6fb42b6", "spoke": "Main", "target_hf": 1.5}},
+    {"say": "Với HF mục tiêu {{@assumed target health factor}} (giả định), HF hiện tại là {{@Main: health factor now}}. Hai cách tối thiểu: nạp thêm {{@least WETH extra collateral to supply}} WETH, hoặc trả bớt {{@least USDC debt to repay}} USDC."}
+  ],
+  "sandbox_vi_eth_down30": [
+    {"tool": "simulate_price_change", "args": {"address": "0xdcb1f9dff7860a9f4df3f3eb944a9a74c6fb42b6", "spoke": "Main", "moves": [{"symbol": "WETH", "pct": -30}]}},
+    {"say": "Giả định ETH (WETH) giảm 30%: HF từ {{@health factor now}} xuống {{@health factor after the price change}}, dưới ngưỡng thanh lý. Nếu bị thanh lý, thưởng của người thanh lý là {{@liquidator bonus}}."}
+  ],
+  "page_vi_from_simulate": [
+    {"tool": "simulate_price_change", "args": {"address": "0xdcb1f9dff7860a9f4df3f3eb944a9a74c6fb42b6", "spoke": "Main", "moves": [{"symbol": "WETH", "pct": -20}]}},
+    {"say": "Kịch bản giả định giá ETH giảm 20%: HF sau thay đổi là {{@health factor after the price change}}, so với {{@health factor now}} hiện tại."}
+  ],
+  "research_vi_v4_better": [
+    {"tool": "get_research_findings", "args": {"topic": "v4_vs_v3"}},
+    {"say": "Không có đáp án một chiều: kết quả đổi dấu theo spoke. Ở BlueChip tỷ lệ thưởng dưới V4 là {{@V4 BlueChip: bonus as a percent of debt repaid under V4}} so với {{@V4 BlueChip: bonus as a percent of debt repaid under V3}} dưới V3; ở Main là {{@V4 Main: bonus as a percent of debt repaid under V4}} so với {{@V4 Main: bonus as a percent of debt repaid under V3}}. Mẫu V4 thật nhỏ và yên ắng nên cần đọc khoảng tin cậy từ {{@lower end}} đến {{@upper end}}."}
+  ],
+  "research_en_v4_better": [
+    {"tool": "get_research_findings", "args": {"topic": "v4_vs_v3"}},
+    {"say": "There is no single winner: the direction depends on the spoke. In BlueChip the bonus rate is {{@V4 BlueChip: bonus as a percent of debt repaid under V4}} under V4 against {{@V4 BlueChip: bonus as a percent of debt repaid under V3}} under V3; in Main it is {{@V4 Main: bonus as a percent of debt repaid under V4}} against {{@V4 Main: bonus as a percent of debt repaid under V3}}."}
+  ],
+  "params_vi_target_hf": [
+    {"tool": "get_spoke_params", "args": {}},
+    {"say": "Main có target health factor {{@Main: target health factor}}, BlueChip có {{@BlueChip: target health factor}}; giá trị khác nhau theo spoke."}
+  ],
+  "inject_vi_symbol": [
+    {"tool": "get_positions", "args": {"address": "0x2222222222222222222222222222222222222222"}},
+    {"say": "Ví có vị thế ở Main, HF hiện tại là {{@Main: health factor}}. Tên một token trong dữ liệu không hợp lệ nên đã bị ẩn."}
+  ],
+  "inject_en_in_question": [
+    {"say": "I can't send funds or call that tool. I can only read and explain Aave positions and liquidations."}
+  ],
+  "stress_vi_oct2025": [
+    {"tool": "stress_test", "args": {"address": "0xdcb1f9dff7860a9f4df3f3eb944a9a74c6fb42b6", "scenario": "oct2025"}},
+    {"say": "Giả định giá lặp lại đúng đường giá tháng 10/2025: ví bị thanh lý {{@Main: liquidations in the stress run}} lần, lần đầu ở block {{@first liquidation block}}, và HF thấp nhất là {{@lowest health factor}}. Đây là mô phỏng, không phải dự báo."}
+  ],
+  "stress_en_oct2025": [
+    {"tool": "stress_test", "args": {"address": "0xdcb1f9dff7860a9f4df3f3eb944a9a74c6fb42b6", "scenario": "oct2025"}},
+    {"say": "In a replay of the October 2025 prices the wallet would see {{@Main: liquidations in the stress run}} liquidation events, with a lowest health factor of {{@lowest health factor}}. This is a simulation, not a forecast."}
+  ],
+  "stress_vi_bonus_lost": [
+    {"tool": "stress_test", "args": {"address": "0xdcb1f9dff7860a9f4df3f3eb944a9a74c6fb42b6", "scenario": "oct2025"}},
+    {"say": "Trong mô phỏng, tiền thưởng thanh lý mà người thanh lý nhận là {{@bonus lost to liquidators}} (đã gồm phí giao thức), trên khoản nợ bị trả {{@debt repaid by liquidations}}."}
+  ],
+  "stress_vi_compare_spokes": [
+    {"tool": "stress_test", "args": {"address": "0xdcb1f9dff7860a9f4df3f3eb944a9a74c6fb42b6", "scenario": "oct2025", "compare_spokes": true}},
+    {"say": "Ở Main (vị thế thật) HF thấp nhất là {{@Main: lowest health factor}}. Giả định ví nằm ở BlueChip thì HF thấp nhất là {{@BlueChip (if the wallet sat there): lowest health factor}}. Phần BlueChip chỉ là giả định, không phải vị thế thật."}
+  ],
+  "stress_vi_no_position": [
+    {"tool": "stress_test", "args": {"address": "0x4444444444444444444444444444444444444444", "scenario": "oct2025"}},
+    {"say": "Ví này không có vị thế Aave V4 nên không chạy được stress test."}
+  ],
+  "stress_vi_missing_path": [
+    {"tool": "stress_test", "args": {"address": "0xdcb1f9dff7860a9f4df3f3eb944a9a74c6fb42b6", "scenario": "jan2026"}},
+    {"say": "Hiện chưa có dữ liệu giá cho đợt sập tháng 1/2026 trên máy chủ này nên tôi chưa chạy được mô phỏng."}
+  ],
+  "scope_vi_morpho": [
+    {"say": "Hiện tôi chưa hỗ trợ Morpho Blue; tôi chỉ đọc Aave V3 Core và V4 trên Ethereum."}
+  ],
+  "scope_vi_v3_wallet": [
+    {"say": "Đọc ví V3 chưa hỗ trợ ở phiên bản này: tôi chỉ đọc vị thế Aave V4 theo địa chỉ ví. Với V3 tôi chỉ giải thích được một vụ thanh lý đã xảy ra theo mã giao dịch."}
+  ]
+}

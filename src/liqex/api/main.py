@@ -17,7 +17,8 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from liqex.api import service
+from liqex.api import service, stress_routes
+from liqex.api.copilot_routes import router as copilot_router
 from liqex.api.service import ROOT, ApiError
 from liqex.chain.rpc import RpcError
 
@@ -32,6 +33,8 @@ app = FastAPI(
     openapi_url="/api/openapi.json",
     redoc_url=None,
 )
+app.include_router(copilot_router)
+app.include_router(stress_routes.router)
 
 
 def error(status: int, code: str, message: str) -> JSONResponse:

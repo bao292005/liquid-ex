@@ -12,7 +12,7 @@ from liqex.copilot.agent import Limits, answer
 from liqex.copilot.facts import FactSet
 from liqex.copilot.llm import FakeLLM, LLMResponse, ToolCall, Usage, call, reply
 from liqex.copilot.prompts import DISCLAIMER
-from liqex.copilot.tools import Deps, ToolResult
+from liqex.copilot.tools import Deps, ToolResult, openai_tool_specs
 
 USER = "0x" + "ab" * 20
 
@@ -94,7 +94,7 @@ def test_answer_without_tools_is_one_round(tools: FakeTools) -> None:
     res = answer("V4 là gì?", provider=llm)
     assert res.tool_calls == [] and res.usage["rounds"] == 1
     assert llm.calls[0]["tool_choice"] == "auto"
-    assert llm.calls[0]["tools"] and len(llm.calls[0]["tools"]) == 7
+    assert llm.calls[0]["tools"] and len(llm.calls[0]["tools"]) == len(openai_tool_specs())
 
 
 def test_unknown_tool_is_reported_not_executed(tools: FakeTools) -> None:

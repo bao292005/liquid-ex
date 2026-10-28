@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from liqex.copilot.facts import FactSet, Source
+from liqex.copilot.facts import FactSet, Source, render_placeholders
 from liqex.copilot.grounding import check, extract_numbers
 
 SRC = Source(tool="t")
@@ -107,6 +107,33 @@ def test_no_numbers_ok():
 def test_one_sig_digit_rounding_rejected():
     assert not check("HF khoảng 2", fs((1.6, "hf")), lang="vi").ok
     assert check("HF khoảng 1,6", fs((1.6, "hf")), lang="vi").ok
+
+
+@pytest.mark.parametrize("lang", ["vi", "en"])
+@pytest.mark.parametrize(
+    ("value", "unit"),
+    [(-0.0714, "pct"), (0.05, "pct"), (0.3, "pct"), (-0.0714, "hf"), (0.3, "usd"), (0.004, "token")],
+)
+def test_server_rendered_small_number_is_grounded(lang, value, unit):
+    """Số do ``render_placeholders`` in ra luôn có căn cứ, kể cả khi chỉ có 1 chữ số có nghĩa."""
+    facts = fs((value, unit))
+    text, missing = render_placeholders("Thay đổi {{f1}} so với trước.", facts, lang)
+    assert not missing
+    r = check(text, facts, lang=lang)
+    assert r.ok, (text, r.ungrounded)
+    assert r.matched and r.matched[0]["fact_id"] == "f1"
+
+
+def test_rendered_small_number_matches_unsigned_text():
+    assert check("Giảm 0,07%", fs((-0.0714, "pct")), lang="vi").ok
+    assert check("Down 0.07%", fs((-0.0714, "pct")), lang="en").ok
+
+
+def test_exact_render_does_not_reopen_one_digit_rounding():
+    facts = fs((1.97, "hf"), (-0.0714, "pct"))
+    assert not check("HF khoảng 2", facts, lang="vi").ok
+    assert not check("Giảm 0,1%", facts, lang="vi").ok
+    assert not check("Giảm 0,08%", facts, lang="vi").ok
 
 
 def test_mixed_numbers_reports_only_bad_one():

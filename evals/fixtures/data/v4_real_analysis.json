@@ -1,0 +1,6 @@
+[
+  {"tx":"0xbb01","debt_usd":10000.0,"excess_bonus_usd":7.0,"hf_before":0.995,"hf_after":1.18,"realized_bonus_rate":0.0444},
+  {"tx":"0xbb02","debt_usd":5000.0,"excess_bonus_usd":-3.5,"hf_before":0.99,"hf_after":1.2,"realized_bonus_rate":0.0555},
+  {"tx":"0xbb03","debt_usd":8000.0,"excess_bonus_usd":4.0,"hf_before":0.997,"hf_after":null,"realized_bonus_rate":0.05},
+  {"tx":"0xbb04","debt_usd":2000.0,"excess_bonus_usd":0.0,"hf_before":0.998,"hf_after":1.15,"realized_bonus_rate":0.0444}
+]

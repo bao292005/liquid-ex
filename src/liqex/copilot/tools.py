@@ -35,6 +35,7 @@ from liqex.api import service
 from liqex.chain.abi import to_checksum
 from liqex.chain.rpc import RpcError
 from liqex.config.addresses import V3_CORE, V4_SPOKES_BY_NAME
+from liqex.copilot import stress_service
 from liqex.copilot.facts import (
     TOOL_OUTPUT_MAX_CHARS,
     FactSet,
@@ -100,6 +101,8 @@ class Deps:
     """``(rpc, address, block) -> list[V4Position]``; default ``read_v4_wallet``."""
     case_detail: Callable[..., Any] | None = None
     """``(tx, user, log_index) -> dict``; default ``service.case_detail``."""
+    price_path_dir: Path | None = None
+    """Folder of ``{scenario}.json`` price paths for the stress test; ``None`` means ``data/price_paths``."""
 
     def get_rpc(self) -> Any:
         return self.rpc if self.rpc is not None else service.get_rpc()
@@ -298,6 +301,54 @@ def _validate_explain(args: dict) -> dict:
 def _validate_spoke_params(args: dict) -> dict:
     _keys(args, set(), {"spoke"})
     return {"spoke": None if args.get("spoke") is None else _spoke(args["spoke"])}
+
+
+def _scenario_id(v: Any) -> str:
+    if not isinstance(v, str) or v not in stress_service.SCENARIOS:
+        raise _fail(f"scenario must be one of: {', '.join(stress_service.SCENARIOS)}.", "bad_scenario")
+    return v
+
+
+def _sample_id(v: Any) -> str:
+    if not isinstance(v, str) or v not in stress_service.SAMPLE_IDS:
+        raise _fail(f"sample must be one of: {', '.join(stress_service.SAMPLE_IDS)}.", "bad_sample")
+    return v
+
+
+def _flag(v: Any, name: str) -> bool:
+    if not isinstance(v, bool):
+        raise _fail(f"{name} must be true or false.")
+    return v
+
+
+def _validate_stress(args: dict) -> dict:
+    """The ``stress_test`` tool: a real wallet only."""
+    _keys(args, {"address", "scenario"}, {"compare_spokes"})
+    return {
+        "address": _address(args["address"]),
+        "scenario": _scenario_id(args["scenario"]),
+        "compare_spokes": _flag(args.get("compare_spokes", False), "compare_spokes"),
+    }
+
+
+def validate_stress_request(args: dict) -> dict:
+    """The ``POST /api/stress`` body: a wallet or a built-in sample, plus optional spoke and comparison."""
+    if not isinstance(args, dict):
+        raise _fail("The request body must be a JSON object.")
+    args = {k: v for k, v in args.items() if v is not None}
+    _keys(args, {"scenario"}, {"address", "sample", "spoke", "compare_spokes"})
+    if ("address" in args) == ("sample" in args):
+        raise _fail("Provide exactly one of address or sample.")
+    sample = _sample_id(args["sample"]) if "sample" in args else None
+    if "spoke" in args and sample is not None:
+        raise _fail("spoke applies to a wallet, not to a sample.")
+    return {
+        "address": _address(args["address"]) if "address" in args else None,
+        "sample": sample,
+        "scenario": _scenario_id(args["scenario"]),
+        "spoke": _spoke(args["spoke"]) if "spoke" in args else None,
+        "compare_spokes": _flag(args.get("compare_spokes", False), "compare_spokes"),
+    }
 
 
 def _validate_research(args: dict) -> dict:
@@ -853,6 +904,57 @@ def _research_capo(deps: Deps, out: _Out) -> None:
 
 
 # --------------------------------------------------------------------------
+# Tool 8: stress_test
+# --------------------------------------------------------------------------
+
+
+def _run_stress(args: dict, deps: Deps, out: _Out) -> int | None:
+    try:
+        view = stress_service.stress_view(
+            args["address"], None, args["scenario"], compare_spokes=args["compare_spokes"], deps=deps
+        )
+    except stress_service.StressError as exc:
+        raise ToolError(exc.code, exc.message) from exc
+    block = view["block"]
+    src = {"method": "stress.run_v4"}
+    out.fact("Block the position was read at", block, "block", "observed", method="eth_call")
+    scen = view["scenario"]
+    out.fact(
+        "Share of position value with no price history in the crash",
+        scen["missing_value_pct"],
+        "pct",
+        "derived",
+        **src,
+    )
+    for run in view["runs"]:
+        kind = "assumed" if run["label_kind"] == "assumed" else "derived"
+        name = run["spoke"].split("/")[0] if kind == "assumed" else run["spoke"]
+        if kind == "assumed":
+            name = f"{name} (if the wallet sat there)"
+        t = run["totals"]
+        if not t:  # a spoke configuration V4 would reject for this wallet
+            out.note(f"{name}: this configuration is not feasible for this position.")
+            continue
+        out.fact(f"{name}: liquidations in the stress run", t["n_liquidations"], "count", kind, **src)
+        out.fact(f"{name}: lowest health factor in the stress run", t["min_hf"], "hf", kind, **src)
+        out.fact(f"{name}: first liquidation block", t["first_liquidation_block"], "block", kind, **src)
+        out.fact(f"{name}: debt repaid by liquidations", t["debt_repaid_usd"], "usd", kind, **src)
+        out.fact(f"{name}: bonus lost to liquidators, protocol fee included", t["bonus_lost_usd"], "usd", kind, **src)
+        out.fact(f"{name}: part of that bonus paid to the protocol", t["protocol_fee_usd"], "usd", kind, **src)
+    out.note("The stress run replays the shape of a past price crash on today's position; it is a hypothetical, not a forecast.")
+    out.note("The comparison across spokes is an assumption: the wallet's balances under each spoke's pinned parameters.")
+    if view["warn_missing"]:
+        out.note("Much of the position uses assets with no price history in the crash, so the result may be optimistic.")
+    if any(r["totals"] and r["totals"]["n_liquidations"] == 0 for r in view["runs"][:1]):
+        out.note("The position was not liquidated in this run.")
+    out.limit("The borrower is assumed to do nothing, no interest accrues, and the liquidator takes the largest pair.")
+    out.limit("Assets without a price path keep today's price; the result is then optimistic.")
+    out.limit("Bonus lost already includes the protocol fee; it is not a cost to compare with a top-up.")
+    _scenario_limits(out)
+    return block
+
+
+# --------------------------------------------------------------------------
 # Registry
 # --------------------------------------------------------------------------
 
@@ -993,6 +1095,24 @@ _TOOL_LIST = (
         _validate_research,
         _run_research,
     ),
+    Tool(
+        "stress_test",
+        "Replay a past price crash (Oct 2025 or Jan-Feb 2026 cascade) on a wallet's current Aave V4 position and "
+        "report liquidations, lowest health factor and bonus lost. Optional compare_spokes shows the same balances "
+        "under other spokes' parameters (an assumption). Hypothetical, not a forecast.",
+        {
+            "address": _ADDRESS_SCHEMA,
+            "scenario": {
+                "type": "string",
+                "enum": list(stress_service.SCENARIOS),
+                "description": "Which past crash to replay.",
+            },
+            "compare_spokes": {"type": "boolean", "description": "Also run the balances under other spokes' parameters."},
+        },
+        ("address", "scenario"),
+        _validate_stress,
+        _run_stress,
+    ),
 )
 
 TOOLS: dict[str, Tool] = {t.name: t for t in _TOOL_LIST}
@@ -1056,10 +1176,80 @@ def run_tool(
     return ToolResult(output, factset)
 
 
+# --------------------------------------------------------------------------
+# Public validators (the same checks the tools use; they raise ToolError)
+# --------------------------------------------------------------------------
+
+
+def validate_address(v: Any, name: str = "address") -> str:
+    """A checksummed address from ``0x`` + 40 hex characters."""
+    return _address(v, name)
+
+
+def validate_tx(v: Any) -> str:
+    """A lower-case transaction hash from ``0x`` + 64 hex characters."""
+    return _tx(v)
+
+
+def validate_spoke(v: Any) -> str:
+    return _spoke(v)
+
+
+def validate_block(v: Any) -> int | None:
+    return _block(v)
+
+
+def validate_log_index(v: Any, name: str = "log_index") -> int:
+    return _int_ge0(v, name)
+
+
+def validate_pct(v: Any, name: str = "pct") -> float:
+    """A percent price change within ``MOVE_PCT_RANGE``."""
+    return _number(v, name, *MOVE_PCT_RANGE, "bad_pct")
+
+
+def validate_target_hf(v: Any, name: str = "target_hf") -> float:
+    """A target health factor within ``TARGET_HF_RANGE``."""
+    return _number(v, name, *TARGET_HF_RANGE, "bad_target")
+
+
+def validate_scenario(v: Any) -> str:
+    return _scenario_id(v)
+
+
+def validate_sample(v: Any) -> str:
+    """A built-in stress sample id."""
+    return _sample_id(v)
+
+
+def validate_simulate_args(args: dict) -> dict:
+    """The full ``simulate_price_change`` argument check (address, spoke, block, moves)."""
+    return _validate_simulate(args)
+
+
+def validate_moves(moves: Any) -> list[dict]:
+    """Only the ``moves`` list of ``simulate_price_change``, checked by the same code as the tool."""
+    stub = {"address": "0x" + "0" * 40, "spoke": next(iter(V4_SPOKES_BY_NAME)), "moves": moves}
+    return _validate_simulate(stub)["moves"]
+
+
 __all__ = [
     "TOOLS",
     "Deps",
+    "ToolError",
     "ToolResult",
     "openai_tool_specs",
     "run_tool",
+    "validate_address",
+    "validate_block",
+    "validate_log_index",
+    "validate_moves",
+    "validate_pct",
+    "validate_sample",
+    "validate_scenario",
+    "validate_simulate_args",
+    "validate_spoke",
+    "validate_stress_request",
+    "validate_target_hf",
+    "validate_tx",
 ]

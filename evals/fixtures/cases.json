@@ -1,0 +1,28 @@
+{
+  "0x938df4dd32ef79315d915e25665a96294bdb34d4daabeb608ecbea31c6e4ef5f": {
+    "block": 23600000,
+    "time": "2025-10-10T21:20:11Z",
+    "collateral": {"symbol": "WETH", "amount": 12.5},
+    "debt": {"symbol": "USDC", "amount": 30000.0},
+    "position": {"collateral_usd": 60000.0, "debt_usd": 55000.0},
+    "hf": {"previous_block": 1.02, "at_tx": 0.97, "after_actual": 1.4, "after_minimum": 1.0},
+    "waterfall": {"debt_repaid_usd": 30000.0, "seized_usd": 32966.89, "bonus_usd": 2966.89},
+    "excess": {"excess_bonus_usd": 1400.5, "ratio": 1.8},
+    "capo": [],
+    "oracle_moved_in_block": true,
+    "verification": {"available": true, "ok": true}
+  },
+  "0x9064b507f16bd8b85fb5aea0185153b01fa23b3205f7153f986e5107ce988a9c": {
+    "block": 24000000,
+    "time": "2026-03-10T08:00:00Z",
+    "collateral": {"symbol": "wstETH", "amount": 40.0},
+    "debt": {"symbol": "WETH", "amount": 30.0},
+    "position": {"collateral_usd": 100000.0, "debt_usd": 99000.0},
+    "hf": {"previous_block": 1.05, "at_tx": 0.94, "after_actual": 1.1, "after_minimum": 1.0},
+    "waterfall": {"debt_repaid_usd": 49500.0, "seized_usd": 52000.0, "bonus_usd": 2500.0},
+    "excess": {"excess_bonus_usd": 900.0, "ratio": 1.5},
+    "capo": [{"anomalous": true, "wrongful": true}],
+    "oracle_moved_in_block": false,
+    "verification": {"available": true, "ok": true}
+  }
+}

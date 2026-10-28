@@ -1,0 +1,5 @@
+[
+  {"wrongful": true, "repaid_usd": 49500.0, "bonus_usd": 2500.0},
+  {"wrongful": true, "repaid_usd": 12000.0, "bonus_usd": 600.0},
+  {"wrongful": false, "repaid_usd": 8000.0, "bonus_usd": 400.0}
+]

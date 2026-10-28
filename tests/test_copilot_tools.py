@@ -114,13 +114,14 @@ VALID_ARGS: dict[str, dict] = {
     "explain_liquidation": {"tx": TX},
     "get_spoke_params": {},
     "get_research_findings": {"topic": "capo"},
+    "stress_test": {"address": USER, "scenario": "oct2025"},
 }
 
 
 # --------------------------------------------------------------------------- schema
 
 
-def test_specs_cover_all_seven_tools_in_openai_format():
+def test_specs_cover_all_tools_in_openai_format():
     specs = openai_tool_specs()
     assert [s["function"]["name"] for s in specs] == list(VALID_ARGS)
     for s in specs:
@@ -140,7 +141,7 @@ def test_schema_describes_exactly_what_validation_accepts(name):
     props = tool.spec()["function"]["parameters"]["properties"]
     # every field of the valid example is declared, and every declared type is a JSON type
     assert set(VALID_ARGS[name]) <= set(props)
-    assert all(p["type"] in {"string", "integer", "number", "array", "object"} for p in props.values())
+    assert all(p["type"] in {"string", "integer", "number", "array", "object", "boolean"} for p in props.values())
     # required fields are really required by the validator
     for field in tool.required:
         incomplete = {k: v for k, v in VALID_ARGS[name].items() if k != field}
@@ -674,3 +675,112 @@ def test_every_fact_has_valid_kind_unit_and_source():
         for text in res.output["notes"] + res.output["limits"]:
             # prose never carries unsourced numbers (protocol names such as V3/V4 are fine)
             assert not re.search(r"\d", re.sub(r"\bV\d\b", "", text)), text
+
+
+# --------------------------------------------------------------------------- stress_test (M23)
+
+STRESS_CRASH = [1.0, 0.95, 0.70, 0.60, 0.55, 0.80]
+WETH_ADDR = "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2"
+USDC_ADDR = "0xA0b86991c6218b36c1d19D4a2E9Eb0cE3606eB48"
+
+
+def stress_deps(tmp_path: Path, positions: Any, *, usdc_path: bool = True, params: bool = True) -> tuple[Deps, FakeRpc]:
+    from liqex.ingest import price_path as pp
+
+    assets = {WETH_ADDR: pp.AssetPath("WETH", 18, [str(round(1_000 * USD8 * m)) for m in STRESS_CRASH])}
+    if usdc_path:
+        assets[USDC_ADDR] = pp.AssetPath("USDC", 6, [str(USD8)] * len(STRESS_CRASH))
+    path = pp.PricePath("oct2025", 1_000, 1_125, 25, "0x" + "00" * 20, assets, 1_000)
+    pp.save(path, pp.file_for("oct2025", tmp_path))
+    if params:
+        res = [{"spoke": "Main", "reserve_id": 0, "underlying": WETH_ADDR}, {"spoke": "Main", "reserve_id": 1, "underlying": USDC_ADDR}]
+        (tmp_path / "v4_params.json").write_text(json.dumps({"spokes": [{"spoke": "Main", "reserves": res}]}))
+    rpc = FakeRpc()
+    return Deps(rpc=rpc, read_wallet=Reader(positions), data_dir=tmp_path, price_path_dir=tmp_path), rpc
+
+
+STRESS_ARGS = {"address": USER, "scenario": "oct2025"}
+
+
+def test_stress_test_reports_derived_facts_for_a_crash(tmp_path):
+    deps, _ = stress_deps(tmp_path, [make_position()])
+    res = run_tool("stress_test", STRESS_ARGS, deps=deps)
+    assert res.ok and res.output["block"] == 100
+    assert find(res, "Block the position").get("kind") == "observed"
+    for frag in ("liquidations in the stress run", "lowest health factor", "bonus lost", "paid to the protocol"):
+        assert find(res, frag)["kind"] == "derived"
+    assert find(res, "liquidations in the stress run")["value"] >= 1
+    assert find(res, "no price history")["value"] == 0
+    assert not any(f["kind"] == "assumed" for f in res.output["facts"])
+
+
+def test_stress_test_compare_spokes_facts_are_assumed(tmp_path):
+    deps, _ = stress_deps(tmp_path, [make_position()])
+    res = run_tool("stress_test", {**STRESS_ARGS, "compare_spokes": True}, deps=deps)
+    assert res.ok
+    assumed = [f for f in res.output["facts"] if f["kind"] == "assumed"]
+    assert assumed and all("if the wallet sat there" in f["label"] for f in assumed)
+    assert any(f["label"].startswith("BlueChip") for f in assumed)
+
+
+def test_stress_test_notes_and_limits_carry_no_numbers(tmp_path):
+    deps, _ = stress_deps(tmp_path, [make_position()], usdc_path=False)
+    res = run_tool("stress_test", {**STRESS_ARGS, "compare_spokes": True}, deps=deps)
+    assert res.ok and res.output["notes"] and res.output["limits"]
+    for text in res.output["notes"] + res.output["limits"]:
+        assert not re.search(r"\d", re.sub(r"\bV\d\b", "", text)), text
+
+
+def test_stress_test_warns_when_much_value_has_no_price_path(tmp_path):
+    deps, _ = stress_deps(tmp_path, [make_position()], usdc_path=False)
+    res = run_tool("stress_test", STRESS_ARGS, deps=deps)
+    assert res.ok and find(res, "no price history")["value"] > 20
+    assert any("optimistic" in n for n in res.output["notes"])
+
+
+@pytest.mark.parametrize(
+    ("positions", "params", "code"),
+    [([], True, "no_position"), ([make_position(verified=False)], True, "unverified"), ([make_position()], False, "data_missing")],
+)
+def test_stress_test_refuses_what_it_cannot_vouch_for(tmp_path, positions, params, code):
+    deps, _ = stress_deps(tmp_path, positions, params=params)
+    res = run_tool("stress_test", STRESS_ARGS, deps=deps)
+    assert not res.ok and res.output["error"]["code"] == code and len(res.factset) == 0
+
+
+def test_stress_test_missing_price_path_is_a_clear_error(tmp_path):
+    deps = Deps(rpc=FakeRpc(), read_wallet=Reader([make_position()]), data_dir=tmp_path, price_path_dir=tmp_path)
+    res = run_tool("stress_test", STRESS_ARGS, deps=deps)
+    assert res.output["error"]["code"] == "price_path_missing" and "build_price_paths" in res.output["error"]["message"]
+
+
+@pytest.mark.parametrize(
+    ("args", "code"),
+    [
+        ({"address": USER, "scenario": "mar2026"}, "bad_scenario"),
+        ({"address": "0x1", "scenario": "oct2025"}, "bad_address"),
+        ({"address": USER}, "bad_args"),
+        ({"address": USER, "scenario": "oct2025", "compare_spokes": "yes"}, "bad_args"),
+        ({"address": USER, "scenario": "oct2025", "sample": "eth_usdc_hf12"}, "bad_args"),
+    ],
+)
+def test_stress_test_bad_input_never_touches_the_chain(args, code):
+    rpc, reader = FakeRpc(), Reader()
+    res = run_tool("stress_test", args, deps=Deps(rpc=rpc, read_wallet=reader))
+    assert res.output["error"]["code"] == code and rpc.calls == 0 and reader.calls == 0
+
+
+def test_validate_stress_request_accepts_wallet_or_sample_but_not_both():
+    ok = tools.validate_stress_request({"sample": "eth_usdc_hf15", "scenario": "jan2026", "compare_spokes": True})
+    assert ok == {"address": None, "sample": "eth_usdc_hf15", "scenario": "jan2026", "spoke": None, "compare_spokes": True}
+    w = tools.validate_stress_request({"address": USER.upper().replace("0X", "0x"), "scenario": "oct2025", "spoke": "Main"})
+    assert w["address"] and w["sample"] is None and w["spoke"] == "Main" and w["compare_spokes"] is False
+    for bad in (
+        {"scenario": "oct2025"},
+        {"address": USER, "sample": "eth_usdc_hf15", "scenario": "oct2025"},
+        {"sample": "nope", "scenario": "oct2025"},
+        {"sample": "eth_usdc_hf15", "scenario": "oct2025", "spoke": "Main"},
+        {"address": USER, "scenario": "oct2025", "spoke": "Nope"},
+    ):
+        with pytest.raises(tools.ToolError):
+            tools.validate_stress_request(bad)

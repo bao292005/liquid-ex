@@ -11,7 +11,7 @@ import re
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
-from liqex.copilot.facts import LANGS, FactSet
+from liqex.copilot.facts import LANGS, FactSet, format_value
 
 REL_EPS = 1e-9
 """Sai số dấu phẩy động khi so hai float; không phải dung sai làm tròn."""
@@ -168,6 +168,24 @@ def _whitelisted(n: Number, text: str, dates: list[tuple[int, int]]) -> bool:
     return False
 
 
+def _unsigned(text: str) -> str:
+    return text.strip().lstrip("-−").strip()
+
+
+def _rendered_texts(factset: FactSet, lang: str) -> dict[str, str]:
+    """Chuỗi (bỏ dấu) mà ``format_value`` sinh ra cho từng fact số -> id.
+
+    Số máy chủ tự in từ fact (vd. -0,0714 → "-0,07%") luôn có căn cứ dù chỉ có 1 chữ số có nghĩa; quy tắc
+    ``MIN_SIG_DIGITS_ROUNDED`` chỉ áp cho số LLM tự làm tròn.
+    """
+    out: dict[str, str] = {}
+    for f in factset:
+        if isinstance(f.value, str) or f.unit == "date":
+            continue
+        out.setdefault(_unsigned(format_value(f, lang)), f.id)
+    return out
+
+
 def check(
     answer: str,
     factset: FactSet,
@@ -182,10 +200,14 @@ def check(
     ]
     refs += [(q.value, q.unit, "question", None) for q in extract_numbers(question, lang)]
     refs += [(v, u, "context", None) for v, u in _context_refs(context or {})]
+    rendered = _rendered_texts(factset, lang)
     dates = [m.span() for m in _DATE_RE.finditer(answer)]
     res = GroundingResult(ok=True)
     for n in extract_numbers(answer, lang):
+        exact_id = rendered.get(_unsigned(n.text))
         hit = next((r for r in refs if any(_close(n, c) for c in _candidates(n, r[0], r[1]))), None)
+        if hit is None and exact_id is not None:
+            hit = (n.value, n.unit, "fact", exact_id)
         if hit is not None:
             res.matched.append({"text": n.text, "fact_id": hit[3], "source": hit[2]})
         elif _whitelisted(n, answer, dates):
