@@ -9,6 +9,8 @@ const NAV = [
   { id: "lookup", label: "Tra cứu", to: "/", paths: ["/", "/lookup", "/case"] },
   { id: "wallet", label: "Hồ sơ ví", to: "/wallet", paths: ["/wallet"] },
   { id: "simulate", label: "Mô phỏng V4", to: "/simulate", paths: ["/simulate"] },
+  { id: "stress", label: "Stress test", to: "/stress", paths: ["/stress"] },
+  { id: "chat", label: "Hỏi Copilot", to: "/chat", paths: ["/chat"] },
 ];
 
 export function Header({

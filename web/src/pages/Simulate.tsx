@@ -2,13 +2,15 @@ import { useEffect, useRef, useState } from "react";
 import { api, type Simulation, type V4Holding, type V4Position } from "../api";
 import { DASH, amount, exact, hf, isAddress, num, pct, shortAddr, usd } from "../format";
 import { useAsync } from "../hooks";
-import { navigate, useRoute } from "../router";
+import { href, navigate, useRoute } from "../router";
+import { parseMoves, parseTarget, restrictMoves, serializeMoves } from "../simulateParams";
 import { SAMPLE_V4_WALLET } from "../samples";
 import { Badge, Button, Callout, Card, CopyCmd, Disclosure, ErrorState, ExtLink, Field, KindBadge, Loading, Metric, PageShell, SectionTitle, Select, Slider } from "../ui";
 import { Term } from "../story";
 import { RescueTable } from "./Case";
 
 const TARGETS = ["1.0", "1.1", "1.2", "1.5", "2.0"];
+const DEFAULT_TARGET = "1.2";
 
 function delay(ms: number, signal: AbortSignal) {
   return new Promise<void>((resolve, reject) => {
@@ -107,7 +109,16 @@ export default function Simulate({ connected }: { connected: string }) {
               ))}
             </div>
           )}
-          {pos && <Panel key={`${address}|${pos.spoke}|${pos.block}`} address={wallet.data.address} pos={pos} />}
+          {pos && (
+            <Panel
+              key={`${address}|${pos.spoke}|${pos.block}`}
+              address={wallet.data.address}
+              urlAddress={address}
+              pos={pos}
+              initMove={params.move}
+              initTarget={params.target}
+            />
+          )}
         </>
       )}
     </PageShell>
@@ -122,12 +133,27 @@ function hfBand(v: number | null): string {
   return "Hệ số từ 1,3 trở lên: đệm khá rộng so với biến động thông thường.";
 }
 
-function Panel({ address, pos }: { address: string; pos: V4Position }) {
+function Panel({ address, urlAddress, pos, initMove, initTarget }: { address: string; urlAddress: string; pos: V4Position; initMove?: string; initTarget?: string }) {
   const reserves = [...new Map(pos.holdings.map((h) => [h.reserve_id, h])).values()];
-  const [moves, setMoves] = useState<Record<number, number>>({});
-  const [target, setTarget] = useState("1.2");
+  const [moves, setMoves] = useState<Record<number, number>>(() =>
+    restrictMoves(parseMoves(initMove), reserves.map((h) => h.reserve_id)),
+  );
+  const [target, setTarget] = useState(() => parseTarget(initTarget) ?? DEFAULT_TARGET);
   const active = Object.fromEntries(Object.entries(moves).filter(([, v]) => v !== 0));
   const canSimulate = pos.verified && pos.has_debt;
+  const moveParam = serializeMoves(moves);
+  const targetOptions = TARGETS.includes(target) ? TARGETS : [...TARGETS, target].sort((a, b) => Number(a) - Number(b));
+
+  // Keep the URL in step with the sliders (replace: no extra history entries). Uses the address exactly as it is
+  // in the URL, so the wallet is not re-read.
+  useEffect(() => {
+    const next = { address: urlAddress, spoke: pos.spoke, move: moveParam || undefined, target: target === DEFAULT_TARGET ? undefined : target };
+    if (window.location.hash === href("/simulate", next)) return;
+    navigate("/simulate", next, { replace: true });
+  }, [moveParam, target, urlAddress, pos.spoke]);
+
+  const askCopilot = () =>
+    navigate("/chat", { from: "simulate", address: urlAddress, spoke: pos.spoke, move: moveParam || undefined, target });
 
   const sim = useAsync<Simulation>(
     canSimulate
@@ -230,7 +256,7 @@ function Panel({ address, pos }: { address: string; pos: V4Position }) {
                 <label className="control-label">
                   <span>HF mục tiêu khi nạp thêm hoặc trả bớt</span>
                   <Select label="HF mục tiêu" value={target} onChange={setTarget}>
-                    {TARGETS.map((t) => (
+                    {targetOptions.map((t) => (
                       <option key={t} value={t}>
                         {t.replace(".", ",")}
                       </option>
@@ -278,6 +304,9 @@ function Panel({ address, pos }: { address: string; pos: V4Position }) {
                 {sim.status === "loading" && !shown && <Loading title="Đang tính kịch bản" />}
                 <Button className="full" kind="secondary" onClick={exportScenario} disabled={!shown}>
                   Xuất kịch bản →
+                </Button>
+                <Button className="full" kind="secondary" onClick={askCopilot}>
+                  Hỏi Copilot về kịch bản này
                 </Button>
               </div>
             </div>

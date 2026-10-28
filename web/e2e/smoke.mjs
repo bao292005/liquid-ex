@@ -126,6 +126,7 @@ try {
   await p.click("text=Thế chấp −30%"); await p.waitForFunction((b) => document.querySelector(".hf-card strong")?.textContent !== b, before, { timeout: 30000 });
   const after = await p.locator(".hf-card strong").innerText();
   check("simulate: -30% preset changes the HF card", after !== before, `${before} -> ${after}`);
+  check("simulate: preset is written to the URL (move=)", p.url().includes("move="), p.url());
   check("simulate: liquidation + bad-debt card appears", (await p.locator("text=Nếu bị thanh lý trong kịch bản này").count()) === 1 && (await p.locator("text=Có nợ xấu").count()) === 1);
   await p.click("text=Đặt lại"); await p.waitForFunction((a) => document.querySelector(".hf-card strong")?.textContent !== a, after, { timeout: 30000 });
   check("simulate: reset restores the safe state", (await p.locator(".hf-card div > .badge").innerText()).toUpperCase().includes("AN TOÀN"));

@@ -2,10 +2,12 @@ import { useEffect, useState } from "react";
 import { ErrorBoundary, Footer, Header, WalletConnectModal } from "./Shell";
 import { useMetaMask } from "./metamask";
 import Case from "./pages/Case";
+import Chat from "./pages/Chat";
 import Home from "./pages/Home";
 import Learn from "./pages/Learn";
 import Lookup from "./pages/Lookup";
 import Simulate from "./pages/Simulate";
+import Stress from "./pages/Stress";
 import WalletPage from "./pages/WalletPage";
 import { navigate, useRoute } from "./router";
 import { Button, Card, PageShell } from "./ui";
@@ -55,6 +57,12 @@ export default function App() {
       break;
     case "/simulate":
       page = <Simulate connected={connected} />;
+      break;
+    case "/chat":
+      page = <Chat />;
+      break;
+    case "/stress":
+      page = <Stress />;
       break;
     default:
       page = <NotFound />;
