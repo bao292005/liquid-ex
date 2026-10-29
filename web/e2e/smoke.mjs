@@ -18,6 +18,8 @@ const CHROME =
   ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/usr/bin/google-chrome", "/usr/bin/chromium"].find((p) => fs.existsSync(p));
 if (!CHROME) throw new Error("No Chrome found: set CHROME_PATH");
 const BASE = process.env.E2E_BASE ?? "http://127.0.0.1:8000";
+// Chờ đọc ví V4 / RPC. Chậm khi ALCHEMY_RPC_URL là placeholder (rơi về dRPC: ~44–60s mỗi ví). Đổi bằng E2E_RPC_TIMEOUT (ms).
+const RPC_TIMEOUT = Number(process.env.E2E_RPC_TIMEOUT ?? 240000);
 const TX = "0x938df4dd32ef79315d915e25665a96294bdb34d4daabeb608ecbea31c6e4ef5f";
 const FAKE_ACCOUNT = "0x46224aDc611146a0Af57e097D453D93A05cad259";
 const browser = await chromium.launch({ executablePath: CHROME, headless: true });
@@ -90,7 +92,7 @@ try {
   await p.waitForSelector("table tbody tr", { timeout: 90000 });
   const rows = await p.locator("table tbody tr").count();
   check("lookup: table appears at once with all rows", rows === 45, `rows=${rows}`);
-  await p.waitForFunction(() => document.querySelectorAll("table tbody tr .badge").length >= 5, null, { timeout: 120000 });
+  await p.waitForFunction(() => document.querySelectorAll("table tbody tr .badge").length >= 5, null, { timeout: RPC_TIMEOUT });
   const early = await p.locator("table tbody tr .badge").count();
   check("lookup: figures arrive progressively (some rows filled)", early >= 5 && early <= 45, `badges=${early}`);
   check("lookup: a 'compute more' button is offered", await p.locator("text=Tính số liệu cho").count() === 1);
@@ -120,7 +122,7 @@ try {
   await p.goto(BASE + "/#/simulate"); await p.waitForSelector(".filter-bar");
   await p.fill(".filter-bar input", "nope"); await p.getByRole("button", { name: "Đọc vị thế" }).click();
   check("simulate: bad address is rejected in the page", await p.locator(".filter-feedback.error").count() === 1);
-  await p.click("text=Thử một ví thật làm ví dụ"); await p.waitForSelector(".sim-layout", { timeout: 120000 });
+  await p.click("text=Thử một ví thật làm ví dụ"); await p.waitForSelector(".sim-layout", { timeout: RPC_TIMEOUT });
   await p.waitForSelector(".hf-card strong");
   const before = await p.locator(".hf-card strong").innerText();
   await p.click("text=Thế chấp −30%"); await p.waitForFunction((b) => document.querySelector(".hf-card strong")?.textContent !== b, before, { timeout: 30000 });
@@ -134,7 +136,7 @@ try {
   await dl.saveAs(SHOTS + "/scenario.json");
   const sc = JSON.parse(fs.readFileSync(SHOTS + "/scenario.json", "utf8"));
   check("simulate: exported scenario is valid JSON with the result", sc.spoke === "Main" && sc.result && typeof sc.result.hf_scenario === "number");
-  await p.goto(BASE + "/#/simulate?address=0x" + "11".repeat(20)); await p.waitForSelector("text=không có vị thế nào", { timeout: 120000 });
+  await p.goto(BASE + "/#/simulate?address=0x" + "11".repeat(20)); await p.waitForSelector("text=không có vị thế nào", { timeout: RPC_TIMEOUT });
   check("simulate: wallet with no V4 position gets a clear message", await p.locator("text=không có vị thế nào").count() >= 1);
   check("simulate: no page errors", p.problems.length === 0, p.problems.join(" | "));
 } catch (e) { check('section crashed: ' + '// 6. Simulate: invalid, empty spoke list, sample, preset + persistence', false, String(e.message).split('\n')[0]); }
@@ -283,7 +285,7 @@ try {
 
   const v = await fresh();
   await v.goto(BASE + "/#/simulate?address=0xdcb1f9dff7860a9f4df3f3eb944a9a74c6fb42b6");
-  await v.waitForSelector(".sim-layout", { timeout: 120000 });
+  await v.waitForSelector(".sim-layout", { timeout: RPC_TIMEOUT });
   const panel = v.locator(".lx-section", { hasText: "KIỂM CHỨNG VÍ NÀY" });
   const equal = await panel.locator("tbody .badge").allInnerTexts();
   check("v4 wallet: the spoke's health factor, debt and collateral match ours digit for digit", equal.length === 3 && equal.every((t) => t.toUpperCase().includes("TRÙNG")), equal.join(","));
@@ -292,6 +294,97 @@ try {
   check("v4 wallet: commands read the spoke at the block shown", cmds.length >= 3 && cmds.every((c) => c.startsWith("cast call ") && /--block \d+/.test(c)), `${cmds.length} commands`);
   check("v4 wallet: no page errors", v.problems.length === 0, v.problems.join(" | "));
 } catch (e) { check("section crashed: 11. mobile and v4 verification", false, String(e.message).split("\n")[0]); }
+
+// 12a. Stress test (không cần LLM): vị thế mẫu + kịch bản 10/2025, rồi nút "Hỏi Copilot" mang ngữ cảnh sang Chat
+try {
+  const p = await fresh();
+  await p.goto(BASE + "/#/stress"); await p.waitForSelector(".sx-controls");
+  await p.click("text=Dùng vị thế mẫu");
+  await p.getByRole("button", { name: "Đợt sập 10/2025" }).click();
+  await p.waitForSelector(".sx-chart", { timeout: RPC_TIMEOUT });
+  check("stress: the HF chart is drawn", (await p.locator(".sx-chart svg").count()) >= 1);
+  const ev = (await p.locator(".sx-events").count()) + (await p.locator("text=không bị thanh lý lần nào").count());
+  check("stress: an events table (or the 'never liquidated' line) is shown", ev >= 1);
+  const miss = await p.locator(".sx-missing").innerText();
+  check("stress: the line says what % of position value has no price path", /\d+(,\d+)?\s*%/.test(miss) && miss.includes("không có đường giá"), miss.replace(/\s+/g, " ").slice(0, 100));
+  check("stress: every run is labelled (assumed/derived badge)", (await p.locator(".lx-legend .badge").count()) >= 1);
+  check("stress: URL keeps sample and scenario", p.url().includes("sample=") && p.url().includes("scenario=oct2025"), p.url());
+  check("stress: no page errors", p.problems.length === 0, p.problems.join(" | "));
+  await p.getByRole("button", { name: "Hỏi Copilot về kết quả này" }).click();
+  await p.waitForSelector(".cx-context");
+  check("stress -> chat: URL carries from=stress&sample&scenario", p.url().includes("#/chat") && p.url().includes("from=stress") && p.url().includes("sample=") && p.url().includes("scenario=oct2025"), p.url());
+  check("stress -> chat: the 'Đang hỏi về' card is shown", (await p.locator(".cx-context").innerText()).includes("Đang hỏi về"));
+} catch (e) { check("section crashed: 12a. stress", false, String(e.message).split("\n")[0]); }
+
+// 12b. Chat với /api/chat bị chặn bằng page.route (không gọi LLM thật). Schema theo src/liqex/api/copilot_routes.py.
+const FAKE_FACT = { id: "f1", label: "Hệ số an toàn", value: 1.234, unit: "hf", kind: "observed", source: { tool: "get_v4_position", contract: null, method: null } };
+const fakeChat = (extra = {}) => ({
+  answer: "Hệ số an toàn của ví là {{f1}}, còn cách mức thanh lý một đoạn.\n\nChỉ là thông tin tham khảo.",
+  facts: [FAKE_FACT],
+  links: [{ label: "Mở trong Mô phỏng V4", path: "/simulate", params: { address: "0x" + "ab".repeat(20), spoke: "Main" } }],
+  tool_calls: [{ name: "get_v4_position", args: { address: "0x" + "ab".repeat(20), spoke: "Main" }, ok: true, ms: 5 }],
+  usage: { prompt_tokens: 10, completion_tokens: 10, rounds: 1 },
+  model: "fake-model", grounding: { ok: true, ungrounded: [] }, hidden: false, warning: null,
+  disclaimer: "Chỉ là thông tin tham khảo.", ...extra,
+});
+try {
+  const p = await fresh();
+  let mode = "ok";
+  await p.route("**/api/chat", (r) => {
+    if (mode === "503") return r.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: { code: "llm_unavailable", message: "x" } }) });
+    return r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(mode === "hidden" ? fakeChat({ hidden: true, warning: "Có số không truy được về dữ liệu.", links: [] }) : fakeChat()) });
+  });
+  const ask = async (q) => { await p.fill(".cx-form textarea", q); await p.keyboard.press("Enter"); };
+  await p.goto(BASE + "/#/chat"); await p.waitForSelector(".cx-form");
+  await ask("Ví này thế nào?");
+  await p.waitForSelector(".cx-bot");
+  check("chat: the figure chip is shown", (await p.locator(".cx-chip").count()) >= 1 && (await p.locator(".cx-chip").first().innerText()).includes("1,23"));
+  await p.locator(".cx-chips .cx-chip").first().click();
+  check("chat: clicking a chip shows its source", (await p.locator(".cx-detail").innerText()).includes("get_v4_position"));
+  await p.getByRole("button", { name: "Mở trong Mô phỏng V4" }).click();
+  await p.waitForFunction(() => location.hash.startsWith("#/simulate"));
+  check("chat: the link opens #/simulate with address and spoke", p.url().includes("address=0x" + "ab".repeat(20)) && p.url().includes("spoke=Main"), p.url());
+  await p.goto(BASE + "/#/chat"); await p.waitForSelector(".cx-form");
+  mode = "hidden"; await ask("Câu hỏi bị ẩn");
+  await p.waitForSelector(".cx-table");
+  const hid = await p.locator(".cx-bot").last().innerText();
+  check("chat: hidden answer shows a warning and the facts table", hid.includes("bị ẩn") && (await p.locator(".cx-table tbody tr").count()) === 1 && hid.includes("Hệ số an toàn"));
+  mode = "503"; await ask("Câu hỏi lỗi");
+  await p.waitForSelector(".lx-error");
+  check("chat: a 503 shows a Vietnamese error, no crash", (await p.locator(".lx-error").innerText()).includes("Copilot chưa sẵn sàng") && (await p.locator(".cx-form").count()) === 1);
+  check("chat: no page errors", p.problems.length === 0, p.problems.join(" | "));
+} catch (e) { check("section crashed: 12b. chat (mocked)", false, String(e.message).split("\n")[0]); }
+
+// 12c. Simulate -> Chat: nút mang kịch bản (address, move) sang Chat
+try {
+  const p = await fresh();
+  await p.goto(BASE + "/#/simulate"); await p.waitForSelector(".filter-bar");
+  await p.click("text=Thử một ví thật làm ví dụ"); await p.waitForSelector(".sim-layout", { timeout: RPC_TIMEOUT });
+  await p.waitForSelector(".hf-card strong");
+  await p.click("text=Thế chấp −30%"); await p.waitForFunction(() => location.hash.includes("move="), null, { timeout: 30000 });
+  await p.getByRole("button", { name: "Hỏi Copilot về kịch bản này" }).click();
+  await p.waitForSelector(".cx-context");
+  const u = p.url();
+  check("simulate -> chat: URL carries from=simulate, address and move", u.includes("#/chat") && u.includes("from=simulate") && /address=0x[0-9a-fA-F]{40}/.test(u) && u.includes("move="), u);
+  check("simulate -> chat: the 'Đang hỏi về' card is shown", (await p.locator(".cx-context").innerText()).includes("Đang hỏi về"));
+  check("simulate -> chat: no page errors", p.problems.length === 0, p.problems.join(" | "));
+} catch (e) { check("section crashed: 12c. simulate -> chat", false, String(e.message).split("\n")[0]); }
+
+// 12d. Thanh điều hướng có 'Stress test' và 'Hỏi Copilot'; điện thoại 390px không tràn ngang
+try {
+  const p = await fresh();
+  await p.goto(BASE + "/"); await p.waitForSelector(".topbar");
+  const nav = await p.locator(".topbar nav").innerText();
+  check("nav: has 'Stress test' and 'Hỏi Copilot'", nav.includes("Stress test") && nav.includes("Hỏi Copilot"), nav.replace(/\n/g, " | "));
+  const m = await fresh({ viewport: { width: 390, height: 844 } });
+  for (const hash of ["/", "/stress", "/chat"]) {
+    await m.goto(BASE + "/#" + hash); await m.waitForSelector(".topbar");
+    const o = await m.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    check(`nav: 390px ${hash} has no horizontal overflow`, o <= 1, `overflow=${o}px`);
+  }
+  await m.goto(BASE + "/#/chat"); await m.screenshot({ path: SHOTS + "/chat-mobile.png" });
+  check("nav: no page errors", p.problems.length === 0 && m.problems.length === 0, [...p.problems, ...m.problems].join(" | "));
+} catch (e) { check("section crashed: 12d. nav + mobile", false, String(e.message).split("\n")[0]); }
 
 console.log(failed === 0 ? "\nALL PASSED" : `\n${failed} FAILED`);
 await browser.close();

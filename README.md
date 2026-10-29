@@ -38,6 +38,23 @@ For UI development run `uv run python -m liqex.api` and `cd web && npm run dev` 
 The API has **no authentication** and binds to 127.0.0.1: every request spends your RPC quota, so do not expose it.
 It does not (yet) have the cohort overview or V3-vs-V4 comparison views; those are in the Streamlit app below.
 
+**Credit Copilot (GĐ1, Lát 1–2)**: ba trang mới trong UI React.
+
+- `#/learn` – "Thanh lý là gì?": giải thích cho người mới, có ví dụ kéo thanh trượt giá.
+- `#/stress` – Stress test: chạy một vị thế Aave V4 (ví thật hoặc "vị thế mẫu") qua đường giá thật của đợt sập 10/2025 hoặc 01–02/2026. Phần "so sánh thị trường con" là giả định và được gắn nhãn.
+- `#/chat` – Hỏi Copilot: LLM gọi công cụ (engine thật), mỗi con số là một chip bấm được để xem nguồn; số nào không truy được về dữ liệu thì câu trả lời bị ẩn. **Chat cần một model LLM chạy được**; không có thì API trả 503 `llm_unavailable` (các trang khác vẫn dùng bình thường).
+
+Cấu hình LLM trong `.env` (xem `.env.example`; không commit): `LLM_BASE_URL`, `LLM_API_KEY` (gateway tương thích OpenAI),
+`LLM_MODEL` (ghim model sau khi probe), và các trần `LLM_MAX_TOOL_CALLS`, `LLM_MAX_ROUNDS`, `LLM_MAX_OUTPUT_TOKENS`,
+`LLM_DAILY_TOKEN_CAP`. Chat chỉ nhận request từ localhost.
+
+```bash
+uv run python scripts/build_price_paths.py --scenario all   # dựng đường giá cho Stress (cần RPC; có --dry-run; ghi data/price_paths/)
+uv run python scripts/llm_probe.py --dry-run                # kiểm cấu hình LLM, chưa gọi mạng
+uv run python scripts/eval_copilot.py --offline             # eval offline: LLM giả + tool thật (26/26)
+uv run python scripts/eval_copilot.py --live --model ID     # eval với LLM thật (chủ dự án tự chạy, tốn token)
+```
+
 **Streamlit app (original, has every view including Cohort)**:
 
 ```bash

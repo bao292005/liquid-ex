@@ -19,6 +19,22 @@ Kế hoạch đã được cập nhật theo các phát hiện F2–F4 và kết
 
 Kiểm thử: **288 test offline pass** (+16 test network: Gate 2, ca vàng CAPO, bad debt so với chain, HF V4 so với spoke), cộng 34 test web (`npm test`) và 58 kiểm tra trình duyệt (`npm run e2e`), `ruff` sạch. Chạy lại có cache mất khoảng 0.9s.
 
+### Credit Copilot GĐ1 – Lát 1–2 (2026-10-29)
+
+Kế hoạch: `docs/ke-hoach-credit-copilot-gd1.md`. Đã có:
+
+- **Backend Copilot** (`src/liqex/copilot/`, `src/liqex/api/copilot_routes.py`): provider LLM tương thích OpenAI, agent (LLM → tool → engine → grounding), registry 7 tool + tool `stress_test`, grounding kiểm số, `POST /api/chat` (chỉ localhost, trần token theo ngày, link do máy chủ dựng), `POST /api/stress`.
+- **Engine**: V4 `liquidate_and_apply`, engine stress test (đường giá → hệ số → sự kiện thanh lý).
+- **Đường giá thật**: `data/price_paths/oct2025.json` (block 23.536.461–23.557.920, bước 25, 55 tài sản) và `jan2026.json` (24.351.128–24.394.065, bước 25, 60 tài sản), dựng bằng `scripts/build_price_paths.py` từ oracle Aave V3 Core.
+- **Web**: trang `#/learn`, `#/stress`, `#/chat`; nút qua lại Mô phỏng ↔ Chat và Stress ↔ Chat; nav 6 mục, không tràn ngang ở 390px.
+- **Eval**: `scripts/eval_copilot.py --offline` 26/26 (LLM giả + tool thật; chỉ chứng minh đường ống, không đo chất lượng model). `scripts/llm_probe.py` để dò model.
+- **Kiểm thử (2026-10-29)**: 734 test offline pass (+16 network bỏ qua), 106 test web, `ruff check` sạch, `tsc` sạch. E2E `web/e2e/smoke.mjs` **89/89 PASS** (chạy API cổng riêng, đọc chain thật qua dRPC); phần mới (12a–12d) kiểm Stress, hai nút qua lại, Chat với `/api/chat` giả (chip số, link, `hidden`, 503), nav và 390px. Timeout chờ RPC nay là `E2E_RPC_TIMEOUT` (mặc định 240000 ms).
+
+Còn thiếu:
+
+- **Chưa có LLM chạy được**: tài khoản OrcaRouter chưa mở model (cần liên kết GitHub/nạp tiền), nên chat thật trả 503 `llm_unavailable`. Chưa chạy eval live, chưa ghim `LLM_MODEL`.
+- Chat chỉ dùng tin nhắn người dùng cuối; mọi run stress gắn nhãn "giả định"; tham số spoke ghim của WETH/wstETH áp cho mọi tài sản; đọc ví V4 chậm (~44–60s) khi thiếu Alchemy; 17–19 file Python chưa theo `ruff format`. Chi tiết: `docs/ton-dong.md` (C25–C30, D14).
+
 ## 2. Phát hiện (tái lập được từ engine)
 
 Chi tiết đầy đủ nằm ở `memory/findings.md` và `reference/NOTES.md`.

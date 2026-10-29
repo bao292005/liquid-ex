@@ -397,6 +397,46 @@ Mọi lỗi từ máy chủ đều có cùng một dạng và trang hiển thị
 
 Địa chỉ ví và mã giao dịch được kiểm tra ở máy chủ trước khi chạm blockchain; số yêu cầu chạm blockchain cùng lúc cũng bị giới hạn (mặc định 6).
 
+## 5d. Credit Copilot: luồng chat và luồng stress
+
+### Khi bạn gửi một câu hỏi trong Chat
+
+Điểm mấu chốt: **LLM không tự tính con số nào**. Nó chỉ chọn công cụ để gọi; số liệu đến từ engine và chain, rồi bước
+grounding kiểm từng con số trong câu trả lời.
+
+```mermaid
+flowchart TD
+    A["Trang Chat gửi POST /api/chat<br/>(câu hỏi cuối + context có cấu trúc)"] --> B{"Request từ localhost?<br/>context hợp lệ?<br/>còn hạn mức token trong ngày?"}
+    B -->|"không"| E1["Trả lỗi 403 / 422 / 429<br/>trang hiện lời tiếng Việt"]
+    B -->|"có"| C["Agent gửi câu hỏi + danh sách tool cho LLM"]
+    C --> D{"LLM muốn gọi tool?"}
+    D -->|"có (tối đa vài vòng)"| T["Chạy tool thật: kiểm tham số,<br/>đọc chain / chạy engine V4, trả facts"]
+    T --> C
+    D -->|"không, đã có câu trả lời"| G["Grounding: mọi con số trong câu trả lời<br/>phải khớp một fact đã đọc"]
+    G -->|"đủ căn cứ"| OK["Trả câu trả lời + facts (chip số) + link<br/>do máy chủ dựng"]
+    G -->|"có số không truy được"| H["hidden = true: ẩn văn bản,<br/>chỉ trả bảng facts + cảnh báo"]
+    C -.->|"LLM lỗi / chưa cấu hình"| E2["503 llm_unavailable<br/>(không lộ key hay tên model nội bộ)"]
+```
+
+- Chat chỉ đưa **tin nhắn người dùng cuối cùng** vào agent; các tin trước được kiểm giới hạn nhưng chưa dùng.
+- Link ("Mở trong Mô phỏng V4"…) do máy chủ dựng từ các tool đã chạy thành công, LLM không được viết URL.
+- Mỗi fact mang nhãn đọc từ chain / suy ra / giả định, và nguồn (tool, hợp đồng, block); đó là thứ hiện khi bạn bấm chip.
+
+### Khi bạn chạy Stress test
+
+```mermaid
+flowchart TD
+    S1["Trang Stress gửi POST /api/stress<br/>(địa chỉ hoặc vị thế mẫu + kịch bản)"] --> S2["Đọc vị thế V4 ở block gần nhất<br/>(ví thật) hoặc dựng từ vị thế mẫu"]
+    S2 --> S3["Nạp đường giá đã dựng sẵn<br/>data/price_paths/{kịch bản}.json"]
+    S3 --> S4["Với mỗi điểm giá: tính lại hệ số;<br/>nếu dưới 1 thì áp luật thanh lý V4 và ghi sự kiện"]
+    S4 --> S5["Tính % giá trị vị thế thiếu đường giá<br/>(tài sản thiếu giữ nguyên giá)"]
+    S5 --> S6["Trả các lần chạy, mọi lần gắn nhãn 'giả định',<br/>kèm danh sách giả định và giới hạn"]
+```
+
+Đường giá được dựng một lần bằng `scripts/build_price_paths.py` (đọc oracle của Aave V3 theo lưới block của từng đợt sập), không dựng lúc bạn bấm.
+"So sánh thị trường con" chạy lại cùng vị thế với tham số của các spoke khác; đó là giả định, không phải điều từng xảy ra.
+Nút "Hỏi Copilot về kết quả này" chỉ chuyển tham số đầu vào (địa chỉ/mẫu, kịch bản) sang Chat; Chat tự gọi tool stress để tính lại.
+
 ## 6. Hỏi dữ liệu blockchain và bộ nhớ đệm
 
 ```mermaid

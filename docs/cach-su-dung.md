@@ -49,7 +49,30 @@ Các màn hình (địa chỉ nằm trong URL, nên tải lại trang hoặc g�
 | Tra cứu | `#/lookup?address=…&window=jan2026` | Các vụ thanh lý của một ví trong một cửa sổ (4 cửa sổ có sẵn hoặc 1 đến 7 ngày gần nhất), hoặc các vụ trong một giao dịch (`?tx=…`). Bảng hiện ngay, số liệu từng dòng (hệ số, nợ trả, thưởng, mức thanh lý thừa) đến dần; mỗi lần tính 25 vụ, bấm để tính tiếp. |
 | Chi tiết vụ | `#/case?tx=…&user=…&log=…&tab=summary` | Bốn thẻ: Tóm tắt (nguyên nhân, mốc thời gian, biểu đồ hệ số 40 khối, thang "tối thiểu / thực trả / tối đa luật cho phép", có tránh được không, ba góc nhìn bên ngoài), Tài sản & dòng tiền (nhìn từ người vay, người thanh lý, giao thức, kèm đối chiếu với lệnh chuyển token thật), So sánh V3/V4 (theo từng spoke, nhiều thước đo song song, không phán "tốt hơn/kém hơn"), **Kiểm chứng** (xem bên dưới). Có khung cảnh báo khi oracle báo sai giá. |
 | Hồ sơ ví | `#/wallet?address=…&window=…` | Tổng nợ đã trả, thế chấp bị lấy, thưởng mất, thưởng thừa; biểu đồ hệ số lúc bị thanh lý; bảng các vụ; xuất CSV. |
-| Mô phỏng V4 | `#/simulate?address=…&spoke=Main` | Đọc ví ở 13 thị trường con V4, hiện hệ số, khoảng cách tới thanh lý, thanh trượt đổi giá từng tài sản, mô phỏng thanh lý và nợ xấu, nạp thêm hoặc trả bớt tối thiểu để đạt hệ số mục tiêu; xuất kịch bản ra JSON. |
+| Mô phỏng V4 | `#/simulate?address=…&spoke=Main` | Đọc ví ở 13 thị trường con V4, hiện hệ số, khoảng cách tới thanh lý, thanh trượt đổi giá từng tài sản, mô phỏng thanh lý và nợ xấu, nạp thêm hoặc trả bớt tối thiểu để đạt hệ số mục tiêu; xuất kịch bản ra JSON. Nút **Hỏi Copilot về kịch bản này** mang địa chỉ, spoke, các mức đổi giá sang Chat. |
+| Thanh lý là gì? | `#/learn` | Giải thích cho người mới, kèm ví dụ kéo thanh trượt giá để thấy vị thế bị thanh lý thế nào. |
+| Stress test | `#/stress?sample=…&scenario=oct2025` | Chạy một vị thế V4 qua đường giá thật của đợt sập 10/2025 hoặc 01–02/2026. Xem mục "Stress test và Chat" bên dưới. |
+| Hỏi Copilot | `#/chat` | Hỏi bằng tiếng Việt; mỗi con số là một chip bấm được để xem nguồn. Cần LLM chạy được. |
+
+### Stress test và Chat (Credit Copilot)
+
+**Stress test** (`#/stress`): nhập địa chỉ ví V4 hoặc bấm **Dùng vị thế mẫu** (4 vị thế mẫu, ví dụ 10 ETH vay USDC với hệ số 1,2),
+chọn kịch bản **Đợt sập 10/2025** hoặc **01–02/2026**, rồi xem: biểu đồ hệ số an toàn qua đợt sập, số lần thanh lý, thưởng mất,
+hệ số thấp nhất, bảng các sự kiện thanh lý. Đọc kỹ dòng "…% giá trị vị thế không có đường giá": tài sản nào thiếu đường giá thì
+giữ nguyên giá, nên kết quả chỉ đáng tin tương ứng phần còn lại; trên 20% sẽ có cảnh báo. Mọi lần chạy đều mang nhãn **giả định**
+(vì là mô phỏng, không phải điều đã xảy ra với ví). Ô "So sánh với các thị trường con khác" áp tham số spoke khác lên vị thế này;
+đó cũng là giả định, chỉ để so, không kết luận nơi nào tốt hơn.
+
+**Chat** (`#/chat`): gõ câu hỏi (Enter gửi, Shift+Enter xuống dòng) hoặc bấm câu gợi ý. Copilot gọi công cụ thật (đọc chain, engine),
+rồi trả lời; **mỗi con số là một chip**, bấm để xem công cụ, hợp đồng, block đã đọc. Nếu một con số không truy được về dữ liệu,
+câu trả lời bị ẩn và chỉ hiện bảng số liệu kèm cảnh báo. Nút bên dưới câu trả lời mở thẳng Mô phỏng V4, Chi tiết vụ hoặc Stress test
+với tham số điền sẵn. Chat chỉ dùng **câu hỏi cuối cùng** (không nhớ các lượt trước) và lịch sử không được lưu.
+Nếu thấy "Copilot chưa sẵn sàng", tức là chưa cấu hình hoặc LLM chưa chạy được (xem `LLM_*` trong `.env.example`).
+
+**Nút qua lại.** Mô phỏng V4 → "Hỏi Copilot về kịch bản này", Stress → "Hỏi Copilot về kết quả này": Chat mở ra với thẻ
+**Đang hỏi về** (địa chỉ, spoke, kịch bản…), các tham số này được gửi kèm câu hỏi; bấm **Bỏ ngữ cảnh** để hỏi chung.
+Chiều ngược lại: link trong câu trả lời của Chat mở Mô phỏng V4, Chi tiết vụ hoặc Stress. Chat không gửi số kết quả (hệ số, USD)
+từ trang sang, chỉ gửi tham số đầu vào, và máy chủ tự đọc lại số.
 
 Nút **Kết nối ví** (MetaMask) chỉ để điền sẵn địa chỉ đang chọn vào ô tìm kiếm: chỉ gọi `eth_requestAccounts`, không ký, không gửi
 giao dịch. Bạn luôn có thể dán địa chỉ mà không cần kết nối. Mọi thời gian hiển thị theo UTC để khớp Etherscan.
@@ -72,12 +95,13 @@ Trang Mô phỏng V4 có khung tương tự: số của spoke đặt cạnh số
 Kiểm thử giao diện:
 
 ```bash
-cd web && npm test          # 34 test các hàm định dạng (ngày, tiền, hệ số, số nguyên đầy đủ)
-cd web && npm run e2e       # 58 kiểm tra trên Chrome thật, cần API đang chạy
+cd web && npm test          # 106 test hàm thuần (định dạng ngày/tiền/hệ số, ngữ cảnh chat, kết quả stress)
+cd web && npm run e2e       # 89 kiểm tra trên Chrome thật, cần API đang chạy (chat được chặn bằng phản hồi giả, không gọi LLM)
 ```
 
 `npm run e2e` đọc dữ liệu sống và dùng các ví trong nghiên cứu, nên một lần thất bại có thể do nhà cung cấp RPC giới hạn tốc độ: chạy lại
-trước khi nghi ngờ code. Có thể đặt `CHROME_PATH`, `E2E_BASE`, `E2E_SHOTS` (thư mục lưu ảnh chụp).
+trước khi nghi ngờ code. Có thể đặt `CHROME_PATH`, `E2E_BASE`, `E2E_SHOTS` (thư mục lưu ảnh chụp) và `E2E_RPC_TIMEOUT` (ms, mặc định 240000: thời gian chờ đọc ví V4; tăng lên nếu RPC chậm).
+Nên bật API ở cổng riêng (`uv run python -m liqex.api --port 8012`) rồi `E2E_BASE=http://127.0.0.1:8012 npm run e2e` để không đụng bản đang dùng.
 
 API có tài liệu tự sinh tại `http://127.0.0.1:8000/api/docs`. Mọi lỗi đều trả dạng `{"error": {"code": ..., "message": ...}}`.
 
