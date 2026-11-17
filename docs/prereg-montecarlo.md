@@ -165,6 +165,13 @@ Câu hỏi Q1–Q4; định nghĩa metric §5; cổng engine nhanh §6b; seed, N
 file này + sha256 các file dữ liệu trước lần chạy đầu. Mọi thay đổi sau đó ghi mục "Lệch prereg" (ngày, lý do) và
 báo cáo cả kết quả theo prereg gốc.
 
+## Lệch prereg
+- **2026-11-17 – cổng §6b, tiêu chí HF.** Kết quả theo chữ gốc (oct2025, 619 vị thế): số vụ 0/619 lệch, nợ trả lệch
+  3.7e-12, bonus lệch 1.8e-9 (đạt); HF lệch tối đa 3.17e-5 ở 3/619 vị thế → **KHÔNG ĐẠT theo chữ gốc**. Cả 3 là vị
+  thế bụi (thế chấp còn ~$65 hoặc nợ $0.0003), lệch do engine wei làm tròn theo đơn vị nhỏ nhất (sat WBTC, 1e-8 USD).
+  Chủ dự án quyết định: tiêu chí HF chỉ xét các bước có nợ ≥ $1 VÀ thế chấp ≥ $100 (ngưỡng 1e-6 giữ nguyên). Báo cáo
+  cuối ghi CẢ kết quả theo chữ gốc và theo tiêu chí này. Các tiêu chí khác của §6b không đổi.
+
 ## Làm rõ chi tiết triển khai (KHÔNG đổi câu hỏi/metric/ngưỡng; ghi trước mọi lần chạy kết quả)
 - 2026-11-17 – quy tắc agent: trễ k đếm lại từ đầu nếu HF vẫn < 1 sau một lần thanh lý; đường tối thiểu kích hoạt khi
   HF < 1 − 1e-9 (tránh lặp vô hạn do float); tự cứu nạp vào tài sản thế chấp lớn nhất, xảy ra trước thanh lý trong
