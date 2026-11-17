@@ -164,3 +164,15 @@ Câu hỏi Q1–Q4; định nghĩa metric §5; cổng engine nhanh §6b; seed, N
 ĐẠT/THUA; khoảng yếu tố và ngưỡng §9; file dữ liệu và block §2; quy tắc độ bền BAL/CRV. Chốt bằng commit hash của
 file này + sha256 các file dữ liệu trước lần chạy đầu. Mọi thay đổi sau đó ghi mục "Lệch prereg" (ngày, lý do) và
 báo cáo cả kết quả theo prereg gốc.
+
+## Làm rõ chi tiết triển khai (KHÔNG đổi câu hỏi/metric/ngưỡng; ghi trước mọi lần chạy kết quả)
+- 2026-11-17 – quy tắc agent: trễ k đếm lại từ đầu nếu HF vẫn < 1 sau một lần thanh lý; đường tối thiểu kích hoạt khi
+  HF < 1 − 1e-9 (tránh lặp vô hạn do float); tự cứu nạp vào tài sản thế chấp lớn nhất, xảy ra trước thanh lý trong
+  cùng bước; mask HF < 1.10 làm mới HF toàn bộ mỗi 12 bước (kết quả trùng tuyệt đối bản không mask).
+- 2026-11-17 – bootstrap (§6): khi gộp nguồn return hai đợt, mỗi khối lấy trọn trong MỘT đợt, không vắt qua chỗ nối.
+- 2026-11-17 – nợ treo (§5b): tính mọi vị thế HF < 1 cuối kịch bản chưa được thanh lý, tách 2 nhóm: (b1) vì lãi < π,
+  (b2) đang chờ trễ k.
+- 2026-11-17 – tập vị thế (§2): user có vị thế nhưng không nợ ở block đầu (`no_debt`) bị loại cùng `no_position`;
+  đếm và báo cáo. Đợt 10/2025: 619 ok, 6 no_position, 4 no_debt, 0 excluded_price, 0 lỗi.
+- 2026-11-17 – unit test engine nhanh so engine wei so theo USD (1e-6 tương đối + 2 đơn vị nhỏ nhất × 1/(1−b·L)) do
+  wei lượng tử hoá; cổng §6b vẫn giữ nguyên chữ.

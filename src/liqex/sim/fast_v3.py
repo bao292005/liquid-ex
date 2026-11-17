@@ -112,6 +112,15 @@ def health_factor(b: Batch, price: np.ndarray) -> np.ndarray:
         return np.where(total_debt > 0, weighted / total_debt, np.inf)
 
 
+def health_factor_rows(b: Batch, price: np.ndarray, rows: np.ndarray) -> np.ndarray:
+    """:func:`health_factor` of ``rows`` only, without building a sub-batch."""
+    p = price[rows]
+    weighted = (np.where(b.coll_on[rows], b.coll[rows] * p, 0.0) * b.lt[rows]).sum(axis=1)
+    total_debt = (b.debt[rows] * p).sum(axis=1)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        return np.where(total_debt > 0, weighted / total_debt, np.inf)
+
+
 def pick_pair(b: Batch, price: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """``stress._v3_pair``: biggest collateral (flag on, balance > 0, threshold > 0) and biggest
     debt by USD value. Returns ``(col_idx, debt_idx, has_pair)``; ties go to the lower column."""

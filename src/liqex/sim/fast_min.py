@@ -33,6 +33,7 @@ class MinLiquidation:
     seized_usd: np.ndarray
     reachable: np.ndarray  # bool; True also where nothing was needed
     hf_after: np.ndarray
+    collateral_capped: np.ndarray  # bool: the whole collateral reserve is taken
 
     @property
     def bonus_usd(self) -> np.ndarray:
@@ -70,8 +71,15 @@ def minimum_liquidation(
     to_cover = np.where(need, np.where(reachable, exact, hi), 0.0)
 
     seized, repaid, prot_fee, capped = fv.split_collateral(to_cover, pc, pd, bal_c, bonus, fee)
+    # Unreachable at the collateral bound: float rounding may leave max_coll a hair below the
+    # balance; the wei engine takes the whole reserve there, so do the same.
+    with np.errstate(divide="ignore", invalid="ignore"):
+        all_coll = bal_c * pc / pd / bonus <= bal_d
+    capped = need & (capped | (~reachable & all_coll))
+    seized = np.where(capped, bal_c, seized)
+    prot_fee = np.where(capped, (bal_c - bal_c / bonus) * fee, prot_fee)
     seized, repaid, prot_fee = (np.where(need, x, 0.0) for x in (seized, repaid, prot_fee))
-    after, _ = fv.settle(b, price, need, c, d, repaid, seized, capped & need, burn_bad_debt=False)
+    after, _ = fv.settle(b, price, need, c, d, repaid, seized, capped, burn_bad_debt=False)
     return MinLiquidation(
         col=c,
         dbt=d,
@@ -82,4 +90,5 @@ def minimum_liquidation(
         seized_usd=seized * pc,
         reachable=reachable,
         hf_after=fv.health_factor(after, price),
+        collateral_capped=capped,
     )

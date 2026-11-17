@@ -5,19 +5,28 @@ path has no usable series, as ``stress._price_at``). While HF < 1 a position is 
 ``debt_to_cover = g x max`` at most ``max_liq_per_point`` times; a call that would not run
 (no pair, nothing to repay, ``MustNotLeaveDust``) ends that position's turn at this point. Only
 balances carry to the next point.
+
+Minimum path (prereg §5): a second copy of the batch walks the same prices, but every
+liquidation repays only ``fast_min.minimum_liquidation`` of the state just before it (HF back
+to 1.0, close factor and dust rule ignored, bad debt burned as in ``apply_liquidation``).
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 import numpy as np
 
 from liqex.ingest.price_path import PricePath
+from liqex.sim import fast_min as fm
 from liqex.sim import fast_v3 as fv
+from liqex.sim.agents import Borrower, Liquidator, keep_rows, top_up
 
 MAX_LIQ_PER_POINT = 20  # stress.MAX_LIQ_PER_POINT
+# The float minimum lands on HF = 1 up to rounding (the wei one on the first unit >= 1): on the
+# minimum path a position counts as liquidatable only below 1 - MIN_HF_EPS.
+MIN_HF_EPS = 1e-9
 
 
 def path_ratios(path: PricePath, assets: Sequence[str]) -> np.ndarray:
@@ -32,22 +41,207 @@ def path_ratios(path: PricePath, assets: Sequence[str]) -> np.ndarray:
     return out
 
 
+EVENT_KEYS = ("t", "k", "pos", "debt_repaid_usd", "seized_usd", "bonus_usd", "protocol_fee_usd",
+              "bad_debt_usd", "profit_usd", "hf_before", "hf_after")  # fmt: skip
+
+
+def _per_pos(events: dict[str, np.ndarray], key: str | None, n: int) -> np.ndarray:
+    w = None if key is None else events[key]
+    return np.bincount(events["pos"], weights=w, minlength=n)
+
+
 @dataclass
 class PathRun:
     hf: np.ndarray  # (T, N) health factor at each point before any liquidation (inf: no debt)
     events: dict[str, np.ndarray]  # one entry per liquidation: t, k, pos, repaid/seized/bonus/fee USD...
     final: fv.Batch
+    min_events: dict[str, np.ndarray] | None = None  # same keys, minimum path
+    min_final: fv.Batch | None = None
+    topup_usd: np.ndarray | None = None  # (N,) self-rescue deposits (capital kept, not a cost)
+    min_topup_usd: np.ndarray | None = None
+    # (N,) prereg §5 (b) "hanging debt": debt USD at the last point of positions still HF < 1
+    # there whose last liquidation attempt was refused because profit < pi; 0 otherwise.
+    hanging_debt_usd: np.ndarray | None = None
+    min_hanging_debt_usd: np.ndarray | None = None
 
     def per_position(self, key: str) -> np.ndarray:
         """Sum of event field ``key`` per position (length N)."""
-        return np.bincount(self.events["pos"], weights=self.events[key], minlength=self.hf.shape[1])
+        return _per_pos(self.events, key, self.hf.shape[1])
 
     def n_liquidations(self) -> np.ndarray:
-        return np.bincount(self.events["pos"], minlength=self.hf.shape[1])
+        return _per_pos(self.events, None, self.hf.shape[1]).astype(int)
+
+    def min_per_position(self, key: str) -> np.ndarray:
+        assert self.min_events is not None, "run_path(..., with_minimum=True)"
+        return _per_pos(self.min_events, key, self.hf.shape[1])
+
+    def xb(self) -> np.ndarray:
+        """``XB(i)``: bonus paid on the rule path minus on the minimum path, USD (may be < 0)."""
+        return self.per_position("bonus_usd") - self.min_per_position("bonus_usd")
+
+    def xc(self) -> np.ndarray:
+        """``XC(i)``: collateral seized on the rule path minus on the minimum path, USD."""
+        return self.per_position("seized_usd") - self.min_per_position("seized_usd")
+
+    def liquidator_profit(self) -> np.ndarray:
+        """Liquidator profit per position, ``sum_j (bonus_j - impact_j - G)`` USD (prereg §5)."""
+        return self.per_position("profit_usd")
+
+    def bad_debt(self) -> np.ndarray:
+        """Prereg §5 (a): deficit burned when collateral ran out, USD per position."""
+        return self.per_position("bad_debt_usd")
 
 
-EVENT_KEYS = ("t", "k", "pos", "debt_repaid_usd", "seized_usd", "bonus_usd", "protocol_fee_usd",
-              "bad_debt_usd", "hf_before", "hf_after")  # fmt: skip
+def _hanging(b: fv.Batch, price: np.ndarray, blocked: np.ndarray) -> np.ndarray:
+    hf = fv.health_factor(b, price)
+    return np.where(blocked & (hf < 1.0), fv.debt_usd(b, price).sum(axis=1), 0.0)
+
+
+Step = Callable[[fv.Batch, np.ndarray], tuple[fv.Batch, np.ndarray, dict[str, np.ndarray]]]
+
+
+def greedy_step(g: float) -> Step:
+    """One ``liquidate_once`` call with greed ``g``."""
+
+    def step(sub: fv.Batch, p: np.ndarray):
+        after, liq = fv.liquidate_once(sub, p, g)
+        fee_usd = liq.protocol_fee * p[np.arange(sub.n), liq.col]
+        return after, liq.executed, {
+            "debt_repaid_usd": liq.debt_repaid_usd, "seized_usd": liq.seized_usd,
+            "bonus_usd": liq.bonus_usd, "protocol_fee_usd": fee_usd, "bad_debt_usd": liq.bad_debt_usd,
+        }  # fmt: skip
+
+    return step
+
+
+def minimum_step(sub: fv.Batch, p: np.ndarray):
+    """One minimum liquidation (target HF 1.0) applied with bad debt burned."""
+    m = fm.minimum_liquidation(sub, p)
+    ran = m.debt_to_cover > 0
+    after, bad = fv.settle(sub, p, ran, m.col, m.dbt, m.debt_to_cover, m.seized, m.collateral_capped)
+    fee_usd = m.protocol_fee * p[np.arange(sub.n), m.col]
+    return after, ran, {
+        "debt_repaid_usd": m.debt_repaid_usd, "seized_usd": m.seized_usd, "bonus_usd": m.bonus_usd,
+        "protocol_fee_usd": fee_usd, "bad_debt_usd": bad,
+    }  # fmt: skip
+
+
+PROFIT_TOL = 1e-9  # a bonus of exactly 0 (factor 1.0) may come out as -1e-12 in float
+
+
+def _due_now(hf: np.ndarray, due: np.ndarray, t: int, delay: int, floor: float) -> np.ndarray:
+    """Rows the liquidator acts on at ``t``; updates the schedule ``due`` (-1: none) in place.
+
+    A position first seen below ``floor`` at ``t`` is scheduled for ``t + delay`` and acted on
+    then only if still below; either way the schedule is cleared at that point.
+    """
+    under = hf < floor
+    due[under & (due < 0)] = t + delay
+    act = np.flatnonzero(under & (due == t))
+    due[due == t] = -1
+    return act
+
+
+@dataclass
+class _Rescue:
+    """Self-rescue schedule of one lane: ``armed`` = will rescue and has not been triggered yet."""
+
+    armed: np.ndarray  # bool (N,)
+    at: np.ndarray  # step of the top-up, -1 none
+    usd: np.ndarray  # USD deposited so far
+
+    @classmethod
+    def new(cls, will: np.ndarray) -> _Rescue:
+        return cls(will.copy(), np.full(will.size, -1), np.zeros(will.size))
+
+
+def _rescue(b, price, t, hf, st: _Rescue, bor: Borrower, mask: _Mask | None, ref) -> np.ndarray:
+    """Schedule first crossings of ``bor.trigger``, top up the rows due at ``t``; returns new HF."""
+    first = st.armed & (hf < bor.trigger)
+    st.at[first] = t + bor.r
+    st.armed &= ~first
+    rows = np.flatnonzero(st.at == t)
+    if rows.size == 0:
+        return hf
+    st.usd[rows] += top_up(b, price, rows, bor.target)
+    st.at[rows] = -1
+    return _hf(b, price, mask, ref)
+
+
+def _hf(b: fv.Batch, price: np.ndarray, mask: _Mask | None, ref: np.ndarray | None) -> np.ndarray:
+    return fv.health_factor(b, price) if mask is None else mask.hf(b, price, ref)
+
+
+class _Mask:
+    """Exact HF only near the threshold (prereg §6b).
+
+    Every ``refresh`` points HF is computed for everyone (``ref``, at point ``tau``). In between,
+    with balances unchanged, ``HF_t >= HF_tau * min_a(r_t/r_tau) / max_a(r_t/r_tau)`` over all
+    asset columns; positions whose bound is below ``near`` (or were near since the last
+    refresh) get the exact HF, the others the bound, which is >= ``near`` > every trigger.
+    """
+
+    def __init__(self, ratios: np.ndarray, near: float, refresh: int):
+        self.log_r, self.near, self.refresh = np.log(ratios), near, refresh
+        self.rows = np.zeros(0, dtype=int)
+        self.factor = 1.0
+
+    def update(self, t: int, refs: Sequence[np.ndarray]) -> None:
+        """Call once per point after a refresh decision; ``refs`` are the lanes' last full HF."""
+        d = self.log_r[t] - self.log_r[self.tau]
+        self.factor = float(np.exp(d.min() - d.max()))
+        lo = np.minimum.reduce(refs) * self.factor
+        self.sticky |= lo < self.near
+        self.rows = np.flatnonzero(self.sticky)
+
+    def start(self, t: int, n: int) -> None:
+        self.tau, self.sticky = t, np.zeros(n, dtype=bool)
+
+    def hf(self, b: fv.Batch, price: np.ndarray, ref: np.ndarray) -> np.ndarray:
+        out = ref * self.factor
+        out[self.rows] = fv.health_factor_rows(b, price, self.rows)
+        return out
+
+
+def _liquidate_point(b, price, t, rows, step, hf_floor, max_liq, ev, liq: Liquidator, blocked) -> None:
+    """Liquidate ``rows`` of ``b`` in place at point ``t`` until HF >= ``hf_floor``; log into ``ev``.
+
+    A call whose profit (:meth:`Liquidator.profit`) is below ``liq.min_profit`` is not run and
+    ends that position's turn at this point. ``blocked`` (N,) is set for such rows and cleared
+    for rows where a call runs (last attempt refused for profit).
+    """
+    for k in range(1, max_liq + 1):
+        if rows.size == 0:
+            return
+        sub, p_sub = b.take(rows), price[rows]
+        hf_before = fv.health_factor(sub, p_sub)
+        after, ran, rec = step(sub, p_sub)
+        rec["profit_usd"] = liq.profit(sub, p_sub, rec)
+        ok = ran & (rec["profit_usd"] >= liq.min_profit - PROFIT_TOL)
+        blocked[rows[ran & ~ok]] = True
+        blocked[rows[ok]] = False
+        if (ok != ran).any():
+            after, ran = keep_rows(sub, after, ok), ok
+        if not ran.any():
+            return
+        hf_after = fv.health_factor(after, p_sub)
+        cnt = int(ran.sum())
+        ev["t"].append(np.full(cnt, t))
+        ev["k"].append(np.full(cnt, k))
+        ev["pos"].append(rows[ran])
+        ev["hf_before"].append(hf_before[ran])
+        ev["hf_after"].append(hf_after[ran])
+        for key, val in rec.items():
+            ev[key].append(val[ran])
+        b.put(rows, after)
+        rows = rows[ran & (hf_after < hf_floor)]
+
+
+def _events(ev: dict[str, list[np.ndarray]]) -> dict[str, np.ndarray]:
+    return {
+        k: (np.concatenate(v) if v else np.zeros(0)).astype(int if k in ("t", "k", "pos") else float)
+        for k, v in ev.items()
+    }
 
 
 def run_path(
@@ -57,39 +251,70 @@ def run_path(
     *,
     g: float = 1.0,
     max_liq_per_point: int = MAX_LIQ_PER_POINT,
+    with_minimum: bool = True,
+    liquidator: Liquidator | None = None,
+    borrower: Borrower | None = None,
+    rng: np.random.Generator | None = None,
+    near_hf: float | None = None,
+    refresh: int = 12,
 ) -> PathRun:
-    """Liquidate along the path; ``price0`` is ``(N, A)`` USD at t0, ``ratios`` from :func:`path_ratios`."""
+    """Liquidate along the path; ``price0`` is ``(N, A)`` USD at t0, ``ratios`` from :func:`path_ratios`.
+
+    ``liquidator`` (default ``Liquidator(g=g)``) sets greed, delay and profit rule; the minimum
+    path uses the same delay and profit rule on its own state. ``borrower`` (default: no
+    self-rescue) draws who rescues once from ``rng`` (required if ``borrower.p > 0``); the
+    minimum path uses the same draw. At each point the top-up comes before any liquidation.
+
+    ``near_hf`` (e.g. 1.10; must exceed every trigger) turns on :class:`_Mask`: events are
+    unchanged, but ``hf`` then holds a lower bound (>= ``near_hf``) for positions far from it.
+    """
+    liq = liquidator or Liquidator(g=g)
+    bor = borrower or Borrower()
     b = batch.copy()
+    bm = batch.copy() if with_minimum else None
     n_t = ratios.shape[0]
     hf_series = np.empty((n_t, b.n))
     ev: dict[str, list[np.ndarray]] = {k: [] for k in EVENT_KEYS}
+    evm: dict[str, list[np.ndarray]] = {k: [] for k in EVENT_KEYS}
+    due, due_m = np.full(b.n, -1), np.full(b.n, -1)
+    blocked, blocked_m = np.zeros(b.n, dtype=bool), np.zeros(b.n, dtype=bool)
+    will = np.zeros(b.n, dtype=bool) if bor.p <= 0 else rng.random(b.n) < bor.p
+    res, res_m = _Rescue.new(will), _Rescue.new(will)
+    step = greedy_step(liq.g)
+    floor_m = 1.0 - MIN_HF_EPS
+    mask = None if near_hf is None else _Mask(ratios, near_hf, refresh)
+    ref = ref_m = None
     for t in range(n_t):
         price = price0 * ratios[t]
-        hf = fv.health_factor(b, price)
+        if mask is not None:
+            if t % refresh == 0:
+                mask.start(t, b.n)
+                ref = fv.health_factor(b, price)
+                ref_m = fv.health_factor(bm, price) if bm is not None else ref
+            mask.update(t, (ref, ref_m))
+        hf = _hf(b, price, mask, ref)
+        if will.any():
+            hf = _rescue(b, price, t, hf, res, bor, mask, ref)
         hf_series[t] = hf
-        rows = np.flatnonzero(hf < 1.0)
-        for k in range(1, max_liq_per_point + 1):
-            if rows.size == 0:
-                break
-            sub, p_sub = b.take(rows), price[rows]
-            after, liq = fv.liquidate_once(sub, p_sub, g)
-            ran = liq.executed
-            if not ran.any():
-                break
-            hf_after = fv.health_factor(after, p_sub)
-            m, cnt = ran, int(ran.sum())
-            for key, val in (
-                ("t", np.full(cnt, t)), ("k", np.full(cnt, k)), ("pos", rows[m]),
-                ("debt_repaid_usd", liq.debt_repaid_usd[m]), ("seized_usd", liq.seized_usd[m]),
-                ("bonus_usd", liq.bonus_usd[m]), ("protocol_fee_usd", liq.protocol_fee[m] * p_sub[m, liq.col[m]]),
-                ("bad_debt_usd", liq.bad_debt_usd[m]), ("hf_before", fv.health_factor(sub, p_sub)[m]),
-                ("hf_after", hf_after[m]),
-            ):  # fmt: skip
-                ev[key].append(val)
-            b.put(rows, after)
-            rows = rows[ran & (hf_after < 1.0)]
-    events = {
-        k: (np.concatenate(v) if v else np.zeros(0)).astype(int if k in ("t", "k", "pos") else float)
-        for k, v in ev.items()
-    }
-    return PathRun(hf=hf_series, events=events, final=b)
+        rows = _due_now(hf, due, t, liq.delay, 1.0)
+        _liquidate_point(b, price, t, rows, step, 1.0, max_liq_per_point, ev, liq, blocked)
+        if bm is not None:
+            hf_m = _hf(bm, price, mask, ref_m)
+            if will.any():
+                hf_m = _rescue(bm, price, t, hf_m, res_m, bor, mask, ref_m)
+            rows_m = _due_now(hf_m, due_m, t, liq.delay, floor_m)
+            _liquidate_point(
+                bm, price, t, rows_m, minimum_step, floor_m, max_liq_per_point, evm, liq, blocked_m
+            )
+    p_end = price0 * ratios[-1]
+    return PathRun(
+        hf=hf_series,
+        events=_events(ev),
+        final=b,
+        min_events=_events(evm) if bm is not None else None,
+        min_final=bm,
+        topup_usd=res.usd,
+        min_topup_usd=res_m.usd if bm is not None else None,
+        hanging_debt_usd=_hanging(b, p_end, blocked),
+        min_hanging_debt_usd=_hanging(bm, p_end, blocked_m) if bm is not None else None,
+    )
