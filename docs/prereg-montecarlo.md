@@ -171,6 +171,11 @@ báo cáo cả kết quả theo prereg gốc.
   thế bụi (thế chấp còn ~$65 hoặc nợ $0.0003), lệch do engine wei làm tròn theo đơn vị nhỏ nhất (sat WBTC, 1e-8 USD).
   Chủ dự án quyết định: tiêu chí HF chỉ xét các bước có nợ ≥ $1 VÀ thế chấp ≥ $100 (ngưỡng 1e-6 giữ nguyên). Báo cáo
   cuối ghi CẢ kết quả theo chữ gốc và theo tiêu chí này. Các tiêu chí khác của §6b không đổi.
+- **2026-11-18 – kết quả cổng HF sau lệch (oct2025).** Vẫn KHÔNG ĐẠT: 1/619 vị thế (0xd429…0958, 8 tài sản, nợ GHO
+  ~$196) lệch HF 2.34e-6 > 1e-6, gần như hằng số sau lần thanh lý cuối; nghi do wei làm tròn sat WBTC (cận lượng tử
+  hoá 2.3e-5), chưa tách riêng nguồn. Chủ dự án quyết định: **KHÔNG nới tiêu chí thêm**; ghi cổng HF là "KHÔNG ĐẠT,
+  đã giải thích", vẫn chạy §7–§9 bằng engine nhanh; mọi báo cáo kết quả mang nhãn này. Số vụ, nợ trả, bonus đạt (lệch
+  ≤ 2e-9).
 
 ## Làm rõ chi tiết triển khai (KHÔNG đổi câu hỏi/metric/ngưỡng; ghi trước mọi lần chạy kết quả)
 - 2026-11-17 – quy tắc agent: trễ k đếm lại từ đầu nếu HF vẫn < 1 sau một lần thanh lý; đường tối thiểu kích hoạt khi
@@ -181,5 +186,11 @@ báo cáo cả kết quả theo prereg gốc.
   (b2) đang chờ trễ k.
 - 2026-11-17 – tập vị thế (§2): user có vị thế nhưng không nợ ở block đầu (`no_debt`) bị loại cùng `no_position`;
   đếm và báo cáo. Đợt 10/2025: 619 ok, 6 no_position, 4 no_debt, 0 excluded_price, 0 lỗi.
+- 2026-11-18 – price impact (§4): trạng thái ban đầu của pool đọc slot0/liquidity tại block đầu cửa sổ (RPC); hồ sơ
+  tick đọc qua Multicall3 (thực tế 1,483 RPC, cao hơn ước lượng ~430 vì phải chia lô). Kiểm chứng trên 454 Swap thật:
+  sai số amount ra trung vị ~0bp, p95 0.31bp; đuôi lớn do hồ sơ cũ trong giờ (mint/burn) – ghi là hạn chế. Lượng bán
+  vượt vùng hồ sơ ±10% hoặc hết thanh khoản đã biết ("unfilled"): **coi như mất trắng** (impact = 100% trên phần đó,
+  bảo thủ cho lãi liquidator); báo cáo tỷ lệ giá trị unfilled. Pool chọn đúng quy tắc §4 (L in-range lớn nhất):
+  WETH/USDC ra pool 0.3%; pool cbBTC đã chọn gần như không hoạt động ở đợt 01–02/2026 – ghi vào báo cáo, không đổi.
 - 2026-11-17 – unit test engine nhanh so engine wei so theo USD (1e-6 tương đối + 2 đơn vị nhỏ nhất × 1/(1−b·L)) do
   wei lượng tử hoá; cổng §6b vẫn giữ nguyên chữ.
