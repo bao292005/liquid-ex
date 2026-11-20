@@ -192,5 +192,11 @@ báo cáo cả kết quả theo prereg gốc.
   vượt vùng hồ sơ ±10% hoặc hết thanh khoản đã biết ("unfilled"): **coi như mất trắng** (impact = 100% trên phần đó,
   bảo thủ cho lãi liquidator); báo cáo tỷ lệ giá trị unfilled. Pool chọn đúng quy tắc §4 (L in-range lớn nhất):
   WETH/USDC ra pool 0.3%; pool cbBTC đã chọn gần như không hoạt động ở đợt 01–02/2026 – ghi vào báo cáo, không đổi.
+- 2026-11-20 – quy tắc nhận lệnh khi có impact (§3/§4): trong mỗi bước, các lệnh thanh lý ứng viên xếp theo
+  bonus/seized giảm dần; nhận lần lượt từng lệnh nếu chi phí impact BIÊN của nó (impact(V + v) − impact(V), V = lượng
+  đã nhận cùng tài sản) ≤ bonus − G − π của lệnh đó; lệnh bị từ chối giữ HF < 1 và được xét lại ở bước sau. Lý do: bản
+  lặp điểm bất động trước hội tụ về "từ chối hết" (318/363 bước oct2025) – không phải hành vi hợp lý của liquidator.
+  Báo cáo số lệnh bị từ chối mỗi bước. Snapshot jan2026: 2621 ok, 15 no_position, 5 no_debt, 0 lỗi (16 lỗi mạng đã
+  chạy lại).
 - 2026-11-17 – unit test engine nhanh so engine wei so theo USD (1e-6 tương đối + 2 đơn vị nhỏ nhất × 1/(1−b·L)) do
   wei lượng tử hoá; cổng §6b vẫn giữ nguyên chữ.

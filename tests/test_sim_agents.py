@@ -148,13 +148,116 @@ def test_near_mask_changes_nothing(setup, refresh):
     assert (masked.hf[~near] >= 1.10).all()
 
 
-def test_impact_hook(setup):
-    def half_bonus(sub, price, rec):
-        return 0.5 * rec["bonus_usd"]
+def _flat(rate):
+    def impact(t, tokens, usd):
+        return rate * usd, 0.1 * rate * usd, np.zeros_like(usd)
 
-    run = _run(setup, min_profit=10.0, impact=half_bonus)
-    np.testing.assert_allclose(run.events["profit_usd"], 0.5 * run.events["bonus_usd"])
-    assert (run.events["bonus_usd"] >= 20.0 - 1e-9).all()
+    return impact
+
+
+def test_impact_hook_flat_rate(setup):
+    # Cost 2% of seized, whatever the volume: marginal = 2% of the call, rule bonus - 2% >= pi.
+    run = _run(setup, min_profit=10.0, impact=_flat(0.02))
+    e = run.events
+    np.testing.assert_allclose(e["impact_usd"], 0.02 * e["seized_usd"], rtol=1e-9, atol=1e-6)
+    np.testing.assert_allclose(e["profit_usd"], e["bonus_usd"] - e["impact_usd"])
+    assert (e["profit_usd"] >= 10.0 - 1e-9).all() and len(e["pos"]) > 20
+    np.testing.assert_allclose(run.unfilled_usd(), 0.1 * run.impact_usd(), rtol=1e-9, atol=1e-6)
+    assert run.refused.sum() > 0 and run.refused.shape == (setup[2].shape[0],)
+    assert (run.min_events["profit_usd"] >= 10.0 - 1e-9).all()
+
+
+def test_deep_uniswap_costs_the_pool_fee(setup):
+    from liqex.sim import impact_model as im
+
+    if not (im.DATA / "sim_uni_ticks_oct2025.npz").exists():
+        pytest.skip("Uniswap data for oct2025 missing")
+    batch, price0, ratios, base = setup
+    model = im.UniImpact("oct2025")
+    run = run_path(batch, price0, ratios, liquidator=Liquidator(impact=model.for_assets(batch.assets, 1e9)))
+    e = run.events
+    assert len(e["pos"]) == len(base.events["pos"])  # 0.3% < bonus: same calls as without impact
+    rate = e["impact_usd"] / e["seized_usd"]
+    expect = {im.WETH: 0.003, im.USDC: 0.0, "0x514910771af9ca656af840dff83e8264ecf986ca": 1 - 0.997**2}
+    checked = 0
+    for addr, fee in expect.items():
+        at = e["col"] == batch.assets.index(addr) if addr in batch.assets else np.zeros(len(rate), bool)
+        if at.any():
+            np.testing.assert_allclose(rate[at], fee, rtol=1e-5, atol=1e-12)
+            checked += 1
+    assert checked >= 2
+    routed = np.isin(np.array(batch.assets)[e["col"]], [*model.routes, im.USDC])
+    assert (e["skipped_usd"][routed] == 0).all()
+    np.testing.assert_allclose(e["skipped_usd"][~routed], e["seized_usd"][~routed])
+    assert (rate[~routed] == 0).all() and run.unfilled_usd().sum() == 0
+
+
+def test_no_impact_columns_are_zero(setup):
+    base = setup[3]
+    assert all((base.events[k] == 0).all() for k in rp.IMPACT_KEYS)
+    np.testing.assert_array_equal(base.events["profit_usd"], base.events["bonus_usd"])
+
+
+def _convex(t, tokens, usd):
+    return np.minimum(usd, 1e-7 * usd**2), np.zeros_like(usd), np.zeros_like(usd)
+
+
+def test_impact_is_the_step_volume_and_fully_allocated(setup):
+    # Convex cost per asset: the marginal costs of a step's accepted calls add up to the cost of
+    # the step's accepted volume, asset by asset (telescoping).
+    batch, price0, ratios, _ = setup
+    run = run_path(batch, price0, ratios, with_minimum=False, liquidator=Liquidator(impact=_convex))
+    e, n_a = run.events, len(batch.assets)
+    total = 0.0
+    for t in np.unique(e["t"]):
+        at = e["t"] == t
+        usd = np.bincount(e["col"][at], e["seized_usd"][at], n_a)
+        cost = _convex(t, None, usd)[0]
+        np.testing.assert_allclose(np.bincount(e["col"][at], e["impact_usd"][at], n_a), cost,
+                                   rtol=1e-9, atol=1e-6)  # fmt: skip
+        total += cost.sum()
+    assert run.impact_totals()["impact_usd"] == pytest.approx(total, rel=1e-9)
+    # pi = 0: every accepted call's bonus covers its marginal cost; steep cost refuses some.
+    assert (e["profit_usd"] >= -1e-9).all()
+    assert run.refused.sum() > 0 and 0 < len(e["pos"])
+
+
+def test_zero_impact_accepts_everything(setup):
+    batch, price0, ratios, base = setup
+
+    def zero(t, tokens, usd):
+        return np.zeros_like(usd), np.zeros_like(usd), np.zeros_like(usd)
+
+    run = run_path(batch, price0, ratios, liquidator=Liquidator(impact=zero))
+    assert _same(run.events, base.events) and _same(run.min_events, base.min_events)
+    assert run.refused.sum() == 0 and run.min_refused.sum() == 0
+
+
+def test_marginal_rule_takes_the_best_call_first(setup):
+    # Two calls of the same asset, seized $100 each, bonus 8 (row 0) and 10 (row 1). Cost 0 up to
+    # $100 sold, then $1 per $: the better call (row 1) goes first and is free; the second would
+    # cost $100 > its bonus 8 -> refused.
+    batch, price0, _, _ = setup
+    b, price, rows = batch.copy(), price0, np.arange(2)
+
+    def stub(sub, p):
+        z = np.zeros(sub.n)
+        rec = {"col": np.zeros(sub.n, dtype=int), "sold": np.ones(sub.n), "seized_usd": np.full(sub.n, 100.0),
+               "bonus_usd": np.array([8.0, 10.0]), "debt_repaid_usd": z, "protocol_fee_usd": z,
+               "bad_debt_usd": z}  # fmt: skip
+        return sub.copy(), np.ones(sub.n, dtype=bool), rec
+
+    def kink(t, tokens, usd):
+        return np.maximum(usd - 100.0, 0.0), np.zeros_like(usd), np.zeros_like(usd)
+
+    liq = Liquidator(impact=kink)
+    ev = {k: [] for k in rp.EVENT_KEYS}
+    blocked = np.zeros(2, dtype=bool)
+    acc = rp._Accept(liq, 0, len(batch.assets))
+    n_ref = rp._liquidate_point(b, price, 0, rows, stub, -1.0, 1, ev, liq, blocked, acc)
+    e = rp._events(ev)
+    assert n_ref == 1 and e["pos"].tolist() == [1] and blocked.tolist() == [True, False]
+    assert e["impact_usd"].tolist() == [0.0] and e["profit_usd"].tolist() == [10.0]
 
 
 def test_no_profit_rule_no_hanging_debt(setup):

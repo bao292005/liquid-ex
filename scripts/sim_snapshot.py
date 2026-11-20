@@ -95,7 +95,7 @@ def main() -> None:
     }  # fmt: skip
 
     done: dict = json.loads(out.read_text())["users"] if out.exists() else {}
-    todo = [u for u in users if u not in done]
+    todo = [u for u in users if u not in done or done[u]["status"] == "error"]  # thử lại user lỗi
     print(f"{args.era}: {len(users)} user ({len(done)} đã có), block {block}, ghi {out.name}")
 
     for i, user in enumerate(todo, 1):

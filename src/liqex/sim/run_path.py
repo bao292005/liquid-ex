@@ -41,8 +41,11 @@ def path_ratios(path: PricePath, assets: Sequence[str]) -> np.ndarray:
     return out
 
 
-EVENT_KEYS = ("t", "k", "pos", "debt_repaid_usd", "seized_usd", "bonus_usd", "protocol_fee_usd",
-              "bad_debt_usd", "profit_usd", "hf_before", "hf_after")  # fmt: skip
+EVENT_KEYS = ("t", "k", "pos", "col", "sold", "debt_repaid_usd", "seized_usd", "bonus_usd",
+              "protocol_fee_usd", "bad_debt_usd", "impact_usd", "unfilled_usd", "skipped_usd",
+              "profit_usd", "hf_before", "hf_after")  # fmt: skip
+INT_KEYS = ("t", "k", "pos", "col")
+IMPACT_KEYS = ("impact_usd", "unfilled_usd", "skipped_usd")
 
 
 def _per_pos(events: dict[str, np.ndarray], key: str | None, n: int) -> np.ndarray:
@@ -63,6 +66,24 @@ class PathRun:
     # there whose last liquidation attempt was refused because profit < pi; 0 otherwise.
     hanging_debt_usd: np.ndarray | None = None
     min_hanging_debt_usd: np.ndarray | None = None
+    # (T,) calls refused per point (profit rule, incl. marginal impact) on each lane
+    refused: np.ndarray | None = None
+    min_refused: np.ndarray | None = None
+
+    def impact_usd(self) -> np.ndarray:
+        """(N,) Uniswap impact cost allocated to each position's liquidations (USD)."""
+        return self.per_position("impact_usd")
+
+    def unfilled_usd(self) -> np.ndarray:
+        """(N,) part of :meth:`impact_usd` that is unfilled volume, lost entirely (USD)."""
+        return self.per_position("unfilled_usd")
+
+    def skipped_usd(self) -> np.ndarray:
+        """(N,) seized value of assets without a Uniswap route (no impact counted, USD)."""
+        return self.per_position("skipped_usd")
+
+    def impact_totals(self) -> dict[str, float]:
+        return {k: float(self.events[k].sum()) for k in IMPACT_KEYS}
 
     def per_position(self, key: str) -> np.ndarray:
         """Sum of event field ``key`` per position (length N)."""
@@ -107,6 +128,7 @@ def greedy_step(g: float) -> Step:
         after, liq = fv.liquidate_once(sub, p, g)
         fee_usd = liq.protocol_fee * p[np.arange(sub.n), liq.col]
         return after, liq.executed, {
+            "col": liq.col, "sold": liq.seized,
             "debt_repaid_usd": liq.debt_repaid_usd, "seized_usd": liq.seized_usd,
             "bonus_usd": liq.bonus_usd, "protocol_fee_usd": fee_usd, "bad_debt_usd": liq.bad_debt_usd,
         }  # fmt: skip
@@ -121,7 +143,7 @@ def minimum_step(sub: fv.Batch, p: np.ndarray):
     after, bad = fv.settle(sub, p, ran, m.col, m.dbt, m.debt_to_cover, m.seized, m.collateral_capped)
     fee_usd = m.protocol_fee * p[np.arange(sub.n), m.col]
     return after, ran, {
-        "debt_repaid_usd": m.debt_repaid_usd, "seized_usd": m.seized_usd, "bonus_usd": m.bonus_usd,
+        "col": m.col, "sold": m.seized, "debt_repaid_usd": m.debt_repaid_usd, "seized_usd": m.seized_usd, "bonus_usd": m.bonus_usd,
         "protocol_fee_usd": fee_usd, "bad_debt_usd": bad,
     }  # fmt: skip
 
@@ -203,27 +225,79 @@ class _Mask:
         return out
 
 
-def _liquidate_point(b, price, t, rows, step, hf_floor, max_liq, ev, liq: Liquidator, blocked) -> None:
+class _Accept:
+    """Sequential acceptance of one step's calls under impact (prereg "Làm rõ" 2026-11-20).
+
+    Candidates of a round are taken in decreasing ``bonus / seized``; a call is accepted if its
+    MARGINAL step cost ``C(V + v) - C(V)`` is <= ``bonus - G - pi``, ``V`` = volume per asset
+    accepted so far in the step (all rounds), ``C`` = total cost over all assets (so a sale that
+    raises the shared WETH/USDC hop of other assets is charged for it). Each accepted call carries
+    its marginal cost (and marginal unfilled/skipped): they telescope to ``C(V_final)``. Later
+    rounds (a position's 2nd, 3rd... call) come after every 1st call of the step.
+    """
+
+    def __init__(self, liq: Liquidator, t: int, n_assets: int):
+        self.liq, self.t = liq, t
+        self.tok, self.usd = np.zeros(n_assets), np.zeros(n_assets)
+        self.cur = np.zeros(3)  # total cost, unfilled, skipped at the accepted volume
+
+    def decide(self, rec: dict[str, np.ndarray], ran: np.ndarray) -> np.ndarray:
+        """Accepted rows of one round; fills the impact/profit fields of ``rec``."""
+        liq, seized, bonus = self.liq, rec["seized_usd"], rec["bonus_usd"]
+        marg, ok = np.zeros((3, ran.size)), np.zeros(ran.size, dtype=bool)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            ratio = np.where(seized > 0, bonus / seized, 0.0)
+        idx = np.flatnonzero(ran)
+        for i in idx[np.argsort(-ratio[idx], kind="stable")]:
+            m, new = np.zeros(3), None
+            if seized[i] > 0:
+                c = rec["col"][i]
+                tok, usd = self.tok.copy(), self.usd.copy()
+                tok[c] += rec["sold"][i]
+                usd[c] += seized[i]
+                new = np.array([x.sum() for x in liq.impact(self.t, tok, usd)])
+                m = new - self.cur
+            if bonus[i] - m[0] - liq.gas < liq.min_profit - PROFIT_TOL:
+                continue
+            ok[i], marg[:, i] = True, m
+            if new is not None:
+                self.tok, self.usd, self.cur = tok, usd, new
+        rec["impact_usd"], rec["unfilled_usd"], rec["skipped_usd"] = marg
+        rec["profit_usd"] = liq.profit(rec, marg[0])
+        return ok
+
+
+def _liquidate_point(b, price, t, rows, step, hf_floor, max_liq, ev, liq: Liquidator, blocked,
+                     acc: _Accept | None = None) -> int:  # fmt: skip
     """Liquidate ``rows`` of ``b`` in place at point ``t`` until HF >= ``hf_floor``; log into ``ev``.
 
-    A call whose profit (:meth:`Liquidator.profit`) is below ``liq.min_profit`` is not run and
-    ends that position's turn at this point. ``blocked`` (N,) is set for such rows and cleared
-    for rows where a call runs (last attempt refused for profit).
+    A refused call is not run and ends that position's turn at this point (it is looked at again
+    at a later point if still HF < 1). Without impact (``acc`` None) a call is refused if its
+    profit (:meth:`Liquidator.profit`) is below ``liq.min_profit``; with impact :class:`_Accept`
+    decides. ``blocked`` (N,) is set for refused rows and cleared for rows where a call runs
+    (last attempt refused for profit). Returns the number of refused calls.
     """
+    refused = 0
     for k in range(1, max_liq + 1):
         if rows.size == 0:
-            return
+            return refused
         sub, p_sub = b.take(rows), price[rows]
         hf_before = fv.health_factor(sub, p_sub)
         after, ran, rec = step(sub, p_sub)
-        rec["profit_usd"] = liq.profit(sub, p_sub, rec)
-        ok = ran & (rec["profit_usd"] >= liq.min_profit - PROFIT_TOL)
+        if acc is None:
+            zero = np.zeros(sub.n)
+            rec["impact_usd"], rec["unfilled_usd"], rec["skipped_usd"] = zero, zero, zero
+            rec["profit_usd"] = liq.profit(rec)
+            ok = ran & (rec["profit_usd"] >= liq.min_profit - PROFIT_TOL)
+        else:
+            ok = acc.decide(rec, ran)
+        refused += int((ran & ~ok).sum())
         blocked[rows[ran & ~ok]] = True
         blocked[rows[ok]] = False
         if (ok != ran).any():
             after, ran = keep_rows(sub, after, ok), ok
         if not ran.any():
-            return
+            return refused
         hf_after = fv.health_factor(after, p_sub)
         cnt = int(ran.sum())
         ev["t"].append(np.full(cnt, t))
@@ -235,11 +309,18 @@ def _liquidate_point(b, price, t, rows, step, hf_floor, max_liq, ev, liq: Liquid
             ev[key].append(val[ran])
         b.put(rows, after)
         rows = rows[ran & (hf_after < hf_floor)]
+    return refused
+
+
+def _point(b, price, t, rows, step, hf_floor, max_liq, ev, liq: Liquidator, blocked) -> int:
+    """One lane at point ``t`` (impact, if any, nothing fed back into oracle prices); # refused."""
+    acc = None if liq.impact is None else _Accept(liq, t, b.coll.shape[1])
+    return _liquidate_point(b, price, t, rows, step, hf_floor, max_liq, ev, liq, blocked, acc)
 
 
 def _events(ev: dict[str, list[np.ndarray]]) -> dict[str, np.ndarray]:
     return {
-        k: (np.concatenate(v) if v else np.zeros(0)).astype(int if k in ("t", "k", "pos") else float)
+        k: (np.concatenate(v) if v else np.zeros(0)).astype(int if k in INT_KEYS else float)
         for k, v in ev.items()
     }
 
@@ -284,6 +365,7 @@ def run_path(
     floor_m = 1.0 - MIN_HF_EPS
     mask = None if near_hf is None else _Mask(ratios, near_hf, refresh)
     ref = ref_m = None
+    refused, refused_m = np.zeros(n_t, dtype=int), np.zeros(n_t, dtype=int)
     for t in range(n_t):
         price = price0 * ratios[t]
         if mask is not None:
@@ -297,13 +379,13 @@ def run_path(
             hf = _rescue(b, price, t, hf, res, bor, mask, ref)
         hf_series[t] = hf
         rows = _due_now(hf, due, t, liq.delay, 1.0)
-        _liquidate_point(b, price, t, rows, step, 1.0, max_liq_per_point, ev, liq, blocked)
+        refused[t] = _point(b, price, t, rows, step, 1.0, max_liq_per_point, ev, liq, blocked)
         if bm is not None:
             hf_m = _hf(bm, price, mask, ref_m)
             if will.any():
                 hf_m = _rescue(bm, price, t, hf_m, res_m, bor, mask, ref_m)
             rows_m = _due_now(hf_m, due_m, t, liq.delay, floor_m)
-            _liquidate_point(
+            refused_m[t] = _point(
                 bm, price, t, rows_m, minimum_step, floor_m, max_liq_per_point, evm, liq, blocked_m
             )
     p_end = price0 * ratios[-1]
@@ -317,4 +399,6 @@ def run_path(
         min_topup_usd=res_m.usd if bm is not None else None,
         hanging_debt_usd=_hanging(b, p_end, blocked),
         min_hanging_debt_usd=_hanging(bm, p_end, blocked_m) if bm is not None else None,
+        refused=refused,
+        min_refused=refused_m if bm is not None else None,
     )

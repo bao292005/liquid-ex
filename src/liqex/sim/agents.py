@@ -2,8 +2,9 @@
 
 Liquidator: one representative agent. ``g`` greed, ``delay`` = k grid steps between seeing
 HF < 1 and acting (acts only if HF is still < 1 then), and a profit rule: a call runs only if
-``bonus - impact - gas >= min_profit`` (USD). ``impact`` is a hook for the Uniswap slippage of
-§4; ``None`` means no impact.
+``bonus - impact - gas >= min_profit`` (USD). ``impact`` is the step-level Uniswap slippage hook
+of §4 (e.g. ``impact_model.ColumnImpact``); ``None`` means no impact. With impact the cost of a
+call is its marginal step cost, calls accepted one by one (``run_path._Accept``).
 """
 
 from __future__ import annotations
@@ -15,8 +16,9 @@ import numpy as np
 
 from liqex.sim import fast_v3 as fv
 
-# impact(sub batch, prices, event record) -> USD cost per row of the call
-ImpactFn = Callable[[fv.Batch, np.ndarray, dict[str, np.ndarray]], np.ndarray]
+# impact(t, tokens sold per asset column (A,), USD sold per column (A,)) -> (cost, unfilled, skipped)
+# USD per column, for everything sold in grid step t.
+ImpactFn = Callable[[int, np.ndarray, np.ndarray], tuple[np.ndarray, np.ndarray, np.ndarray]]
 
 
 @dataclass(frozen=True)
@@ -27,9 +29,8 @@ class Liquidator:
     gas: float = 0.0  # G, USD per call
     impact: ImpactFn | None = None
 
-    def profit(self, sub: fv.Batch, price: np.ndarray, rec: dict[str, np.ndarray]) -> np.ndarray:
-        """``bonus - impact - G`` per row (USD)."""
-        cost = 0.0 if self.impact is None else self.impact(sub, price, rec)
+    def profit(self, rec: dict[str, np.ndarray], cost: np.ndarray | float = 0.0) -> np.ndarray:
+        """``bonus - impact - G`` per row (USD); ``cost`` = impact USD per row."""
         return rec["bonus_usd"] - cost - self.gas
 
 
