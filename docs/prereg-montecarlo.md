@@ -177,7 +177,22 @@ báo cáo cả kết quả theo prereg gốc.
   đã giải thích", vẫn chạy §7–§9 bằng engine nhanh; mọi báo cáo kết quả mang nhãn này. Số vụ, nợ trả, bonus đạt (lệch
   ≤ 2e-9).
 
-## Làm rõ chi tiết triển khai (KHÔNG đổi câu hỏi/metric/ngưỡng; ghi trước mọi lần chạy kết quả)
+- **2026-11-20 – cbBTC không có đường bán (§4).** Điều tra trên oct2025 (`docs/sim-dieu-tra-pool.md`): 99.99% nợ treo
+  ($33.1M) do cbBTC – CẢ HAI pool cbBTC/USDC v3 đều mỏng (~$14k/bước), trong khi liquidator thật đã bán $14.6M cbBTC
+  qua nơi khác. Chủ dự án quyết định: cbBTC xử lý như tài sản không có route (impact 0, cộng vào "giá trị bỏ qua"),
+  danh sách cặp còn lại giữ nguyên. Báo cáo cuối ghi CẢ kết quả theo §4 gốc (cbBTC qua cbBTC/USDC). Quyết định này dựa
+  trên dữ liệu đầu vào (thanh khoản pool) và cơ chế, không dựa trên khớp cohort. Lưu ý minh bạch: trước quyết định này
+  Jarvis/chủ dự án đã thấy số liệu mô tả tổng hợp của jan2026 ở thiết lập baseline (số vụ, XB, nợ treo – báo cáo
+  2026-11-20); không có tham số nào được chọn theo số đó.
+
+## Làm rõ chi tiết triển khai
+- 2026-11-20 – báo cáo (không đổi metric, theo `docs/sim-dieu-tra-{xbam,dongbang}.md`): (1) mọi bảng XB kèm phân rã:
+  tỷ lệ và tổng XB âm, nhóm "đường luật 0 vụ do từ chối nguyên lệnh" vs nhóm lặp, số lệnh bị từ chối mỗi đường, nợ treo
+  theo g; chỉ diễn giải XB(s) tổng, không XB(i) riêng. (2) Nợ treo: vị thế mà lệnh không chạy vì quy tắc bụi
+  (MustNotLeaveDust) tách nhóm riêng "dust", không tính vào b1. (3) Thống kê impact/unfilled tính cả lệnh BỊ TỪ CHỐI
+  (theo tài sản), không chỉ lệnh đã nhận. (4) Ghi rõ XB_obs (cohort, theo vụ, ≥ 0) khác bản chất XB §5 (chuỗi, được âm);
+  vẫn dùng đúng §7 như đã chốt. (5) Hạn chế đã biết trước kiểm định: lưới 25 block làm HF rơi < 0.95 → close factor
+  100%; liquidator thật chia nhỏ lệnh; vị thế đóng băng. (KHÔNG đổi câu hỏi/metric/ngưỡng; ghi trước mọi lần chạy kết quả)
 - 2026-11-17 – quy tắc agent: trễ k đếm lại từ đầu nếu HF vẫn < 1 sau một lần thanh lý; đường tối thiểu kích hoạt khi
   HF < 1 − 1e-9 (tránh lặp vô hạn do float); tự cứu nạp vào tài sản thế chấp lớn nhất, xảy ra trước thanh lý trong
   cùng bước; mask HF < 1.10 làm mới HF toàn bộ mỗi 12 bước (kết quả trùng tuyệt đối bản không mask).
