@@ -17,7 +17,17 @@ T = 100
 def model():
     if not (im.DATA / "sim_uni_ticks_oct2025.npz").exists():
         pytest.skip("Uniswap data for oct2025 missing")
-    return im.UniImpact("oct2025")
+    return im.UniImpact("oct2025", no_route=im.NO_ROUTE_PREREG_S4)  # original §4: cbBTC routed
+
+
+def test_research_default_skips_cbbtc(model):
+    research = im.UniImpact("oct2025")
+    assert im.CBBTC == CBBTC and CBBTC not in research.routes
+    assert set(model.routes) - set(research.routes) == {CBBTC}
+    r = research.impact(T, {CBBTC: (0.01, 1000.0), im.WETH: (1.0, 4000.0)})
+    assert r.cost[CBBTC] == 0.0 and r.unfilled[CBBTC] == 0.0 and r.skipped[CBBTC] == 1000.0
+    # Other assets unchanged by the cbBTC choice (cbBTC/USDC does not share the WETH/USDC hop).
+    assert r.cost[im.WETH] == pytest.approx(model.impact(T, {im.WETH: (1.0, 4000.0)}).cost[im.WETH], rel=1e-12)
 
 
 def _rate(model, asset, tokens, lam=1.0, t=T, extra=None):

@@ -306,6 +306,66 @@ def test_blocked_flag_set_then_cleared(setup):
     assert blocked.tolist() == [False, False, True]
 
 
+def test_dust_attempt_moves_position_from_b1_to_dust(setup):
+    # Row 0 refused for profit at t=0 (b1), then at t=1 its call would revert with
+    # MustNotLeaveDust: blocked cleared, dusty set. Row 1 runs at t=1: both flags clear.
+    batch, price0, ratios, _ = setup
+    b, price, rows = batch.copy(), price0 * ratios[0], np.arange(2)
+    calls = []
+
+    def stub(sub, p):
+        z, first = np.zeros(sub.n), not calls
+        calls.append(1)
+        rec = {"col": np.zeros(sub.n, dtype=int), "debt_repaid_usd": z, "seized_usd": np.full(sub.n, 50.0),
+               "bonus_usd": np.array([0.0, 0.0]) if first else np.array([0.0, 5.0]),
+               "protocol_fee_usd": z, "bad_debt_usd": z, "sold": z,
+               "dust": np.array([False, False]) if first else np.array([True, False])}  # fmt: skip
+        ran = np.array([True, True]) if first else np.array([False, True])
+        return sub.copy(), ran, rec
+
+    ev = {k: [] for k in rp.EVENT_KEYS}
+    blocked, dusty = np.zeros(2, dtype=bool), np.zeros(2, dtype=bool)
+    stats = rp.new_refused_stats(len(batch.assets))
+    liq = Liquidator(min_profit=1.0)
+    n0 = rp._liquidate_point(b, price, 0, rows, stub, -1.0, 1, ev, liq, blocked, None, dusty, stats)
+    assert n0 == 2 and blocked.tolist() == [True, True] and dusty.tolist() == [False, False]
+    assert stats["n"][0] == 2 and stats["seized_usd"][0] == 100.0 and stats["n"].sum() == 2
+    n1 = rp._liquidate_point(b, price, 1, rows, stub, -1.0, 1, ev, liq, blocked, None, dusty, stats)
+    assert n1 == 0 and blocked.tolist() == [False, False] and dusty.tolist() == [True, False]
+    assert stats["n"].sum() == 2  # a dust revert is not a refusal
+
+
+def test_refused_stats_carry_marginal_impact(setup):
+    # Same kink as above: the refused row 0 is recorded with its marginal cost $100 at refusal.
+    batch, price0, _, _ = setup
+    z = np.zeros(2)
+
+    def stub(sub, p):
+        rec = {"col": np.zeros(sub.n, dtype=int), "sold": np.ones(sub.n), "seized_usd": np.full(sub.n, 100.0),
+               "bonus_usd": np.array([8.0, 10.0]), "debt_repaid_usd": z, "protocol_fee_usd": z,
+               "bad_debt_usd": z}  # fmt: skip
+        return sub.copy(), np.ones(sub.n, dtype=bool), rec
+
+    def kink(t, tokens, usd):
+        return np.maximum(usd - 100.0, 0.0), 0.5 * np.maximum(usd - 100.0, 0.0), np.zeros_like(usd)
+
+    liq = Liquidator(impact=kink)
+    ev, blocked = {k: [] for k in rp.EVENT_KEYS}, np.zeros(2, dtype=bool)
+    stats = rp.new_refused_stats(len(batch.assets))
+    acc = rp._Accept(liq, 0, len(batch.assets))
+    rp._liquidate_point(batch.copy(), price0, 0, np.arange(2), stub, -1.0, 1, ev, liq, blocked, acc, None, stats)
+    assert stats["n"][0] == 1 and stats["impact_usd"][0] == 100.0 and stats["unfilled_usd"][0] == 50.0
+    assert stats["bonus_usd"][0] == 8.0 and rp._events(ev)["impact_usd"].tolist() == [0.0]
+
+
+def test_run_path_reports_dust_and_refused(setup):
+    rich = _run(setup, min_profit=20.0, gas=5.0)
+    assert rich.dust_debt_usd.shape == rich.hanging_debt_usd.shape
+    assert not ((rich.dust_debt_usd > 0) & (rich.hanging_debt_usd > 0)).any()  # disjoint groups
+    assert rich.refused_by_asset["n"].sum() == rich.refused.sum()
+    assert rich.min_refused_by_asset["n"].sum() == rich.min_refused.sum()
+
+
 def test_never_profitable_all_hang(setup):
     # Threshold infinite: every attempted call is refused -> no events, and the underwater-at-end
     # positions (all attempted, delay 0) hang.

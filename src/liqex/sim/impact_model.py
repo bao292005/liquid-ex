@@ -31,7 +31,12 @@ from liqex.sim.uni_impact import Q96, swap_exact_in
 DATA = Path(__file__).resolve().parents[3] / "data"
 USDC = "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48"
 WETH = "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2"
+CBBTC = "0xcbb7c0000ab88b473b1f5afd9ef808440eed33bf"
 WALL = 1e300  # liquidityNet of the sentinel ticks at the edges of the covered range
+# Prereg "Lệch prereg" 2026-11-20: research default = cbBTC has no route (both cbBTC/USDC v3 pools are thin,
+# real liquidators sold elsewhere) -> impact 0, value counted as skipped. ``no_route=()`` = original §4.
+NO_ROUTE_RESEARCH: tuple[str, ...] = (CBBTC,)
+NO_ROUTE_PREREG_S4: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -56,7 +61,9 @@ class StepImpact:
 
 
 class UniImpact:
-    def __init__(self, era: str, data_dir: Path = DATA):
+    def __init__(self, era: str, data_dir: Path = DATA, no_route: tuple[str, ...] = NO_ROUTE_RESEARCH):
+        """``no_route``: assets treated as having no Uniswap route (cost 0, USD -> skipped)."""
+        self.no_route = tuple(a.lower() for a in no_route)
         chosen = json.loads((data_dir / "sim_uni_chosen.json").read_text())["pairs"]
         self.state = dict(np.load(data_dir / f"sim_uni_state_{era}.npz"))
         self.ticks = dict(np.load(data_dir / f"sim_uni_ticks_{era}.npz"))
@@ -76,6 +83,8 @@ class UniImpact:
                 self.routes[(pair - {USDC}).pop()] = p
             elif WETH in pair and not pair & {"0xdac17f958d2ee523a2206206994597c13d831ec7"}:  # not WETH/USDT
                 self.routes[(pair - {WETH}).pop()] = p
+        for a in self.no_route:
+            self.routes.pop(a, None)
         self._prof: dict[tuple[int, int], tuple] = {}
 
     def decimals(self, asset: str) -> int:

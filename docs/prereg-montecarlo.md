@@ -215,3 +215,19 @@ báo cáo cả kết quả theo prereg gốc.
   chạy lại).
 - 2026-11-17 – unit test engine nhanh so engine wei so theo USD (1e-6 tương đối + 2 đơn vị nhỏ nhất × 1/(1−b·L)) do
   wei lượng tử hoá; cổng §6b vẫn giữ nguyên chữ.
+
+## KẾT QUẢ HIỆU CHỈNH §7 (oct2025, 2026-11-20) – KHÔNG ĐẠT → DỪNG theo §7
+Script `scripts/sim_calibrate.py`, kết quả `data/sim_calib_oct2025.json` (gitignored), prereg ở commit ca22655.
+Thiết lập: luật V3, g=1, p=0, đường giá thật, α=1, cbBTC không route (Lệch prereg 2026-11-20); π = G+π, G = 0 (prereg
+không nói cách chia; quy tắc nhận lệnh chỉ phụ thuộc tổng).
+| | N (916) | XB ($3.88M) | Nợ trả ($122.3M) | User ≥1 lần (≥75%) | L |
+|---|---|---|---|---|---|
+| Chọn: k=1, G+π=0, λ=2 | 554 (−39.5% ✗) | $2.99M (−22.8% ✓) | $98.4M (−19.5% ✓) | 72.7% ✗ | 0.762 |
+| Baseline §8 | 947 (+3.4% ✓) | $6.19M (+59% ✗) | $298.7M (+144% ✗) | 94.8% ✓ | 0.500 |
+| Chọn, cbBTC theo §4 gốc | 542 | $2.78M | $79.5M | 71.1% | 0.860 |
+- Hiệu chỉnh KHÔNG ĐẠT (2/4 tiêu chí trượt). Theo §7: **dừng, không chạy kiểm định 01–02/2026, không chạy Q1–Q3.**
+- Baseline có L thấp hơn mọi tổ hợp agent+impact → trên oct2025 mô hình agent/impact KHÔNG khớp dữ liệu tốt hơn baseline.
+- Tổ hợp tốt nhất nằm ở biên λ=2 của lưới. Nguyên nhân khả dĩ (đã nêu trước khi chạy, xem "Làm rõ" (5) và
+  docs/sim-dieu-tra-*.md): lưới 25 block, liquidator "tất cả hoặc không" trong khi thật chia nhỏ lệnh, vị thế đóng băng.
+- Kèm nhãn: cổng §6b HF "KHÔNG ĐẠT, đã giải thích". Mọi hướng sửa mô hình là nghiên cứu MỚI (prereg v2), không phải
+  sửa bản này.

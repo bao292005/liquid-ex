@@ -69,6 +69,13 @@ class PathRun:
     # (T,) calls refused per point (profit rule, incl. marginal impact) on each lane
     refused: np.ndarray | None = None
     min_refused: np.ndarray | None = None
+    # (N,) debt USD at the end of positions HF < 1 whose last attempt would revert with
+    # MustNotLeaveDust ("dust" group, NOT in hanging/b1; prereg "Làm rõ" 2026-11-20 (2)).
+    dust_debt_usd: np.ndarray | None = None
+    min_dust_debt_usd: np.ndarray | None = None
+    # per collateral column, refused calls: see run_path.new_refused_stats (prereg "Làm rõ" (3))
+    refused_by_asset: dict[str, np.ndarray] | None = None
+    min_refused_by_asset: dict[str, np.ndarray] | None = None
 
     def impact_usd(self) -> np.ndarray:
         """(N,) Uniswap impact cost allocated to each position's liquidations (USD)."""
@@ -131,6 +138,7 @@ def greedy_step(g: float) -> Step:
             "col": liq.col, "sold": liq.seized,
             "debt_repaid_usd": liq.debt_repaid_usd, "seized_usd": liq.seized_usd,
             "bonus_usd": liq.bonus_usd, "protocol_fee_usd": fee_usd, "bad_debt_usd": liq.bad_debt_usd,
+            "dust": liq.dust,
         }  # fmt: skip
 
     return step
@@ -257,9 +265,10 @@ class _Accept:
                 usd[c] += seized[i]
                 new = np.array([x.sum() for x in liq.impact(self.t, tok, usd)])
                 m = new - self.cur
+            marg[:, i] = m  # kept for refused calls too (stats); only accepted rows are logged
             if bonus[i] - m[0] - liq.gas < liq.min_profit - PROFIT_TOL:
                 continue
-            ok[i], marg[:, i] = True, m
+            ok[i] = True
             if new is not None:
                 self.tok, self.usd, self.cur = tok, usd, new
         rec["impact_usd"], rec["unfilled_usd"], rec["skipped_usd"] = marg
@@ -267,15 +276,34 @@ class _Accept:
         return ok
 
 
+REFUSED_KEYS = ("n", "seized_usd", "bonus_usd", "impact_usd", "unfilled_usd", "skipped_usd")
+
+
+def new_refused_stats(n_assets: int) -> dict[str, np.ndarray]:
+    """Per collateral column: refused calls (count, seized/bonus USD, marginal impact/unfilled/skipped)."""
+    return {k: np.zeros(n_assets) for k in REFUSED_KEYS}
+
+
+def _add_refused(stats: dict[str, np.ndarray], rec: dict[str, np.ndarray], bad: np.ndarray) -> None:
+    col = rec["col"][bad]
+    np.add.at(stats["n"], col, 1.0)
+    for k in REFUSED_KEYS[1:]:
+        np.add.at(stats[k], col, rec[k][bad])
+
+
 def _liquidate_point(b, price, t, rows, step, hf_floor, max_liq, ev, liq: Liquidator, blocked,
-                     acc: _Accept | None = None) -> int:  # fmt: skip
+                     acc: _Accept | None = None, dusty: np.ndarray | None = None,
+                     rstats: dict[str, np.ndarray] | None = None) -> int:  # fmt: skip
     """Liquidate ``rows`` of ``b`` in place at point ``t`` until HF >= ``hf_floor``; log into ``ev``.
 
     A refused call is not run and ends that position's turn at this point (it is looked at again
     at a later point if still HF < 1). Without impact (``acc`` None) a call is refused if its
     profit (:meth:`Liquidator.profit`) is below ``liq.min_profit``; with impact :class:`_Accept`
-    decides. ``blocked`` (N,) is set for refused rows and cleared for rows where a call runs
-    (last attempt refused for profit). Returns the number of refused calls.
+    decides. ``blocked`` (N,) / ``dusty`` (N,) say why the LAST attempt of a position did not run:
+    refused for profit / would revert with ``MustNotLeaveDust`` (prereg "Làm rõ" 2026-11-20 (2));
+    both are cleared when a call runs, each clears the other. ``rstats`` (see
+    :func:`new_refused_stats`) accumulates refused calls per collateral asset (with impact: their
+    marginal cost at refusal). Returns the number of refused calls.
     """
     refused = 0
     for k in range(1, max_liq + 1):
@@ -284,6 +312,7 @@ def _liquidate_point(b, price, t, rows, step, hf_floor, max_liq, ev, liq: Liquid
         sub, p_sub = b.take(rows), price[rows]
         hf_before = fv.health_factor(sub, p_sub)
         after, ran, rec = step(sub, p_sub)
+        dust = rec.pop("dust", np.zeros(sub.n, dtype=bool)) & ~ran
         if acc is None:
             zero = np.zeros(sub.n)
             rec["impact_usd"], rec["unfilled_usd"], rec["skipped_usd"] = zero, zero, zero
@@ -291,9 +320,15 @@ def _liquidate_point(b, price, t, rows, step, hf_floor, max_liq, ev, liq: Liquid
             ok = ran & (rec["profit_usd"] >= liq.min_profit - PROFIT_TOL)
         else:
             ok = acc.decide(rec, ran)
-        refused += int((ran & ~ok).sum())
-        blocked[rows[ran & ~ok]] = True
-        blocked[rows[ok]] = False
+        bad = ran & ~ok
+        refused += int(bad.sum())
+        if rstats is not None and bad.any():
+            _add_refused(rstats, rec, bad)
+        blocked[rows[bad]] = True
+        blocked[rows[ok | dust]] = False
+        if dusty is not None:
+            dusty[rows[dust]] = True
+            dusty[rows[ok | bad]] = False
         if (ok != ran).any():
             after, ran = keep_rows(sub, after, ok), ok
         if not ran.any():
@@ -312,10 +347,10 @@ def _liquidate_point(b, price, t, rows, step, hf_floor, max_liq, ev, liq: Liquid
     return refused
 
 
-def _point(b, price, t, rows, step, hf_floor, max_liq, ev, liq: Liquidator, blocked) -> int:
+def _point(b, price, t, rows, step, hf_floor, max_liq, ev, liq: Liquidator, blocked, dusty, rstats) -> int:
     """One lane at point ``t`` (impact, if any, nothing fed back into oracle prices); # refused."""
     acc = None if liq.impact is None else _Accept(liq, t, b.coll.shape[1])
-    return _liquidate_point(b, price, t, rows, step, hf_floor, max_liq, ev, liq, blocked, acc)
+    return _liquidate_point(b, price, t, rows, step, hf_floor, max_liq, ev, liq, blocked, acc, dusty, rstats)
 
 
 def _events(ev: dict[str, list[np.ndarray]]) -> dict[str, np.ndarray]:
@@ -359,6 +394,9 @@ def run_path(
     evm: dict[str, list[np.ndarray]] = {k: [] for k in EVENT_KEYS}
     due, due_m = np.full(b.n, -1), np.full(b.n, -1)
     blocked, blocked_m = np.zeros(b.n, dtype=bool), np.zeros(b.n, dtype=bool)
+    dusty, dusty_m = np.zeros(b.n, dtype=bool), np.zeros(b.n, dtype=bool)
+    n_a = b.coll.shape[1]
+    rstats, rstats_m = new_refused_stats(n_a), new_refused_stats(n_a)
     will = np.zeros(b.n, dtype=bool) if bor.p <= 0 else rng.random(b.n) < bor.p
     res, res_m = _Rescue.new(will), _Rescue.new(will)
     step = greedy_step(liq.g)
@@ -379,15 +417,16 @@ def run_path(
             hf = _rescue(b, price, t, hf, res, bor, mask, ref)
         hf_series[t] = hf
         rows = _due_now(hf, due, t, liq.delay, 1.0)
-        refused[t] = _point(b, price, t, rows, step, 1.0, max_liq_per_point, ev, liq, blocked)
+        refused[t] = _point(b, price, t, rows, step, 1.0, max_liq_per_point, ev, liq, blocked, dusty, rstats)
         if bm is not None:
             hf_m = _hf(bm, price, mask, ref_m)
             if will.any():
                 hf_m = _rescue(bm, price, t, hf_m, res_m, bor, mask, ref_m)
             rows_m = _due_now(hf_m, due_m, t, liq.delay, floor_m)
             refused_m[t] = _point(
-                bm, price, t, rows_m, minimum_step, floor_m, max_liq_per_point, evm, liq, blocked_m
-            )
+                bm, price, t, rows_m, minimum_step, floor_m, max_liq_per_point, evm, liq, blocked_m,
+                dusty_m, rstats_m,
+            )  # fmt: skip
     p_end = price0 * ratios[-1]
     return PathRun(
         hf=hf_series,
@@ -401,4 +440,8 @@ def run_path(
         min_hanging_debt_usd=_hanging(bm, p_end, blocked_m) if bm is not None else None,
         refused=refused,
         min_refused=refused_m if bm is not None else None,
+        dust_debt_usd=_hanging(b, p_end, dusty),
+        min_dust_debt_usd=_hanging(bm, p_end, dusty_m) if bm is not None else None,
+        refused_by_asset=rstats,
+        min_refused_by_asset=rstats_m if bm is not None else None,
     )
