@@ -1,0 +1,154 @@
+# Prereg Monte Carlo v2 (thiết kế đã duyệt 2026-11-21; CHỐT khi thêm sha256 dữ liệu, trước lần chạy đầu)
+
+> Chủ dự án duyệt 2026-11-21: bước 0 đọc nguồn oracle qua RPC; cửa sổ phục hồi impact 25 block (§3d); tỷ giá nhóm C
+> gán ở điểm lưới (§3b); baseline chạy trên đường giá sự kiện, kèm baseline v1 để tham khảo (§1).
+
+> Nghiên cứu MỚI, kế thừa `docs/prereg-montecarlo.md` (gọi tắt "v1"). Chốt TRƯỚC mọi lần chạy v2. Không phải tư vấn
+> đầu tư. Mọi điều không nói ở đây giữ nguyên chữ v1 (kể cả "Lệch prereg" và "Làm rõ" của v1).
+
+## §0 Lý do v2
+- v1 hiệu chỉnh oct2025 (2026-11-20, commit ca22655) **KHÔNG ĐẠT**: tổ hợp tốt nhất k=1, G+π=0, λ=2 cho N 554 vs 916
+  (−39.5%), user ≥1 lần 72.7% < 75%; L 0.762 kém baseline §8 (L 0.500). Đã dừng theo §7 v1, CHƯA chạy kiểm định jan2026.
+- Ba nguyên nhân đã nêu trước khi chạy (v1 "Làm rõ" (5), `docs/sim-dieu-tra-{pool,dongbang,xbam}.md`):
+  1. **Lệnh "tất cả hoặc không"**: lệnh g×max lớn có impact biên > bonus → bị từ chối nguyên lệnh, giá hồi, vị thế
+     "thoát" (cơ chế (e), 68–93% XB âm); liquidator thật chia nhỏ (vd 0x3ee3…: 16 lệnh $35k–$2.4M).
+  2. **Lưới 25 block**: thật thanh lý 1–2 block sau cập nhật oracle ở HF 0.95–1; mô hình chờ tới điểm lưới khi HF đã
+     < 0.95 → close factor 50%→100% (nhóm T: 135 user, XB sim $1.64M vs $0.40M).
+  3. **Đóng băng vị thế**: không xử lý trong v2 (§9, quyết định D).
+- v2 sửa đúng (1) và (2), không gì khác. Mục tiêu: kiểm xem hai sửa này có đưa mô hình qua §7 hay không.
+
+## §1 Giữ nguyên từ v1 (trỏ mục v1)
+- Câu hỏi Q1–Q4 (§1); metric §5 (XB, XC, n, xb, CVaR 99%, lãi liquidator, nợ xấu (a)/(b1)/(b2)/dust); đường tối thiểu
+  §5 giữ nguyên định nghĩa (mỗi lần trả `minimum_liquidation(S)`, cùng quy tắc nhận lệnh/impact như đường luật).
+- Dữ liệu §2: hiệu chỉnh oct2025, kiểm định jan2026, cùng cửa sổ block; tập vị thế = snapshot đã có
+  (`data/sim_snapshots_{oct2025,jan2026}.json`: 619 / 2621 ok), không dựng lại.
+- §4 price impact: 11 cặp, pool đã chọn (`data/sim_uni_chosen.json`), công thức, unfilled = mất trắng, BAL/CRV độ bền;
+  cbBTC không route (Lệch v1 2026-11-20), báo cáo kèm bản §4 gốc. Quy tắc nhận lệnh biên (Làm rõ v1 2026-11-20) giữ,
+  chỉ thay "lệnh cố định" bằng "lệnh tự thu nhỏ" (§2).
+- §7: 4 mục tiêu (N 916/4,520; XB $3.88M/$13.85M; nợ trả $122.3M/$302.5M; user ≥1 lần ≥ 75%), sai số ±25/35/30%,
+  hàm `L = |ln(N_sim/N_obs)| + |ln(XB_sim/XB_obs)|`, quy tắc ĐẠT/THUA; G = 0, π = G+π như kết quả v1.
+- §8 baseline (`stress.run_v3`, g=1, k=0, không impact): **chạy trên ĐƯỜNG GIÁ SỰ KIỆN v2** (cùng dãy thời điểm E với
+  mô hình v2) – đây là baseline dùng cho quy tắc "có giá trị thêm" §8 v1, để cải thiện (nếu có) đến từ liquidator chứ
+  không từ đổi đồng hồ. Báo cáo KÈM baseline v1 lưới 25 block (L 0.500 oct2025) chỉ để tham khảo (chủ dự án quyết
+  2026-11-21); §9 tiêu chí kết luận, CI, Sobol, ngưỡng; tối đa 20 lệnh/vị thế/thời điểm; seed 20261117.
+- Không nới ngưỡng nào.
+
+## §2 Sửa 1 – cỡ lệnh tự thu nhỏ (thay §3 v1 "debt_to_cover = g × max")
+- Tại một thời điểm, với vị thế i (cặp tài sản theo quy tắc `run_v3`), X = g × `max_liquidatable_debt` (close factor
+  50%/100% như v1). Lãi của lệnh cỡ x ∈ (0, X]: `π(x) = bonus(x) − [C(V + v(x)) − C(V)] − G`, C = chi phí impact tổng
+  mọi tài sản (như `_Accept`, `run_path.py:236`), V = lượng đã nhận trong cửa sổ phục hồi (§3d). Liquidator chọn
+  **x\* = max { x ≤ X : π(x) ≥ π }**; không có x nào → từ chối (giữ HF < 1, xét lại ở thời điểm sau, ghi "từ chối").
+- Thuật toán (cố định): (i) thử x = X, đạt → nhận. (ii) Không đạt: thử lưới thô x_j = X·j/16, j = 15…1; lấy j lớn
+  nhất đạt; không có → từ chối. (iii) Chia đôi trên [x_j, x_{j+1}] **24 vòng** (độ chính xác X/16/2²⁴ ≈ 4e-9·X).
+  Bonus tuyến tính, C lồi theo lượng bán (Uniswap) nên π(x) lõm → tập đạt là một khoảng; lưới thô chỉ để tìm điểm
+  đạt, khoảng đạt hẹp hơn X/16 có thể bị bỏ sót – ghi là hạn chế, báo cáo số lệnh từ chối.
+- Quy tắc bụi (`MustNotLeaveDust`): nếu x\* để lại nợ hoặc thế chấp dưới ngưỡng bụi của luật V3 thì giảm x tới mức lớn
+  nhất còn hợp lệ (để lại đúng ngưỡng); nếu thế không đạt π(x) ≥ π → từ chối, ghi nhóm "dust" như v1.
+- Sau mỗi lệnh nhận: áp `apply_liquidation`, tính lại HF; nếu còn < 1 thì lệnh kế (tối đa 20/vị thế/thời điểm), thứ tự
+  nhận giữa các vị thế giữ như v1 (bonus/seized giảm dần, vòng 2 sau mọi vòng 1).
+- Không impact và G+π = 0: π(x) ≥ 0 với mọi x → x\* = X, trùng v1 (dùng trong cổng §6).
+- Đường tối thiểu: giữ định nghĩa v1 (lượng = `minimum_liquidation`, KHÔNG tự thu nhỏ); bị từ chối thì xét lại sau.
+
+## §3 Sửa 2 – thời gian theo sự kiện oracle (thay lưới 25 block)
+**a. Bước thời gian.** Tập E = các block mà giá AaveOracle của ít nhất một **tài sản liên quan** (có trong ≥ 1 vị
+thế snapshot của đợt, thế chấp hoặc nợ; oct: 39 tài sản) đổi do một sự kiện ở §3b. Giá tại e ∈ E = giá cuối block e.
+Trễ k tính bằng **block**: HF < 1 tại e → liquidator xét ở block e + k với giá cuối block e + k (giá sự kiện cuối ≤ e+k),
+chỉ thanh lý nếu HF vẫn < 1; k đếm lại từ đầu nếu HF còn < 1 sau thanh lý (Làm rõ v1). Thời điểm đánh giá = E ∪ (E + k).
+**b. Nguồn giá** (getSourceOfAsset tại block 26,170,919 có trong cache; tại cửa sổ phải đọc lại – bước 0, §8).
+Trên oct2025 (`/tmp/diag_v2_steps.py`): số điểm lưới đổi giá / 858.
+| Nhóm | Tài sản liên quan (ví dụ) | Giá = | Sự kiện tạo bước |
+|---|---|---|---|
+| A feed trực tiếp | AAVE 135, LINK 152, UNI 155, CRV 139, LDO, 1INCH, ENS, BAL, stablecoin USDC 5/USDT 6/DAI 73/EURC… | answer Chainlink | `AnswerUpdated` của aggregator sau proxy |
+| B tích hai feed | WBTC 128 (WBTC/BTC × BTC/USD); feed ETH-denominated × ETH/USD (nếu bước 0 thấy) | tích, làm tròn như adapter | `AnswerUpdated` của MỌI aggregator thành phần |
+| C tỷ giá × feed gốc (CAPO/LST) | wstETH 180, weETH 198, tETH 181, cbETH, rETH, ETHx, rsETH, ezETH; cbBTC/tBTC/LBTC/eBTC 126 (= BTC/USD qua adapter) | tỷ giá × feed gốc (WETH 178) | `AnswerUpdated` của feed gốc; tỷ giá xem dưới |
+| D tăng liên tục | sUSDe, osETH (đổi ở 858/858 điểm), PT-* | tỷ giá tăng theo block | KHÔNG tạo bước |
+| E hằng | GHO (0/858) | 1 USD | không |
+- **Tỷ giá nhóm C** (đổi theo báo cáo của giao thức, không có event Chainlink): lấy từ đường v1 `r_t = P_a/P_gốc` tại
+  điểm lưới; giữa hai điểm lưới coi là hằng; bước nhảy (oct: 3 lần/3 ngày với wstETH/rETH/cbETH/ETHx, ≤ 3.4e-4; ezETH
+  110 lần ~1.1e-5) gán vào **điểm lưới đầu tiên thấy nó** (sai lệch ≤ 25 block, ≤ 3.4e-4 giá). Không dùng event
+  rebase riêng từng giao thức (nhiều hợp đồng, chưa kiểm chứng) – ghi hạn chế.
+- **Nhóm D**: giá tại block bất kỳ = nội suy tuyến tính theo block giữa hai điểm lưới v1 (tăng ~1e-6/25 block).
+- Sự kiện Chainlink: OCR1/OCR2 phát `AnswerUpdated(int256 indexed current, uint256 indexed roundId, uint256 updatedAt)`
+  (topic0 0x0559884f…) cùng `NewTransmission`; dùng `AnswerUpdated` làm nguồn chính, `NewTransmission` (2 phiên bản)
+  chỉ để đối chiếu. Đổi aggregator sau proxy trong cửa sổ: bước 0 đọc `aggregator()` ở đầu và cuối cửa sổ, lấy cả hai.
+  Đổi nguồn AaveOracle trong cửa sổ: `AssetSourceUpdated` (lấy trong cùng SQL).
+- SQL: `data/sql/sim_oracle_updates.sql` (Jarvis chạy, dry-run trước). CTE `feeds` = danh sách aggregator từ bước 0;
+  để rỗng = lấy mọi aggregator (cùng dung lượng quét, nhiều dòng hơn) rồi ghép tài sản offline theo §3c.
+**c. Kiểm chứng đường giá sự kiện** (trước cổng §6 và trước hiệu chỉnh; so với đường v1, KHÔNG so cohort):
+- Tại mọi điểm lưới 25 block b và mọi tài sản liên quan: P_sự kiện(b) (giá theo sự kiện cuối ≤ b) so với P_v1(b).
+- Nhóm A, B: |chênh| ≤ 1 đơn vị gốc (1e-8 USD) ở **100%** cặp (tài sản, b). Nhóm C: phần feed gốc phải đạt như A;
+  phần tỷ giá lấy từ đường v1 nên tự khớp (vòng tròn) – báo cáo số bước nhảy. Nhóm D/E: tự khớp, chỉ báo cáo.
+- Thêm: mọi điểm lưới mà giá v1 đổi phải có ≥ 1 sự kiện trong (b−25, b] của tài sản đó (đủ sự kiện).
+- Không đạt → sửa DỮ LIỆU (thiếu aggregator/phase, sai công thức adapter) rồi kiểm lại; đây không phải chỉnh mô hình
+  vì chỉ so với giá oracle đã đo. Tài sản vẫn không đạt → dùng nội suy lưới như nhóm D, không tạo bước, báo cáo tỷ lệ
+  giá trị vị thế bị ảnh hưởng; > 5% tổng nợ D0 ở một đợt → dừng, hỏi chủ dự án.
+**d. Impact theo thời gian sự kiện**: trạng thái pool tại thời điểm block b = sau swap cuối có block < b (trước mọi tx
+của b, bảo thủ cho k = 0) – dùng lại `data/sim_uni_swaps.csv`, không cần dữ liệu mới; hồ sơ tick mỗi giờ như v1.
+Giả định phục hồi 5 phút của v1 cụ thể hoá: V (§2) = tổng lượng đã bán của tài sản trong **25 block gần nhất**
+(trượt), để chia lệnh qua nhiều block liên tiếp không né được impact.
+**e. Quy đổi tham số đếm theo "bước" của v1 sang block** (1 bước v1 = 25 block, giữ cùng thời lượng): tự cứu r ∈
+{25, 75, 150} block; Sobol k ∈ [0, 300] block; làm mới mask HF < 1.10 mỗi 300 block; chân trời H = 21,600 block.
+
+## §4 Monte Carlo trên chuỗi sự kiện (thay §6 v1 về đơn vị, giữ phương pháp)
+- Đơn vị lấy mẫu = **sự kiện** j của chuỗi thật một đợt: (Δb_j = block_j − block_{j−1}, vector log-return mọi tài sản
+  liên quan từ j−1 tới j). Nhóm C/D mang sẵn phần tỷ giá trong return. Giữ khoảng cách block thật giữa các cập nhật.
+- **Stationary block bootstrap** (Politis–Romano) theo THỜI GIAN: độ dài khối ~ hình học với trung bình **300 block
+  (1 giờ)**; một khối = chuỗi sự kiện liên tiếp bắt đầu ở sự kiện ngẫu nhiên, kéo dài tới khi Σ Δb ≥ độ dài khối đã
+  rút (cắt ở sự kiện cuối không vượt). Nối khối tới khi Σ Δb ≥ H = 21,600 block; block tổng hợp = tổng dồn Δb.
+  Khối không vắt qua chỗ nối hai đợt (Làm rõ v1). Độ bền §9(b): trung bình 150 và 600 block.
+- α nhân log-return, λ nhân thanh khoản như v1. Thanh khoản Uniswap của kịch bản: trạng thái pool theo block gốc
+  của sự kiện được rút (như v1 dùng điểm lưới gốc). N = 2000, seed (20261117, s), common random numbers như v1.
+- Tài sản không có giá ở một đợt: return = 0, báo cáo tỷ lệ giá trị (như v1).
+
+## §5 Lưới hiệu chỉnh v2 (một lần, oct2025, đường giá sự kiện thật, g = 1, p = 0, α = 1)
+- k ∈ {0, 1, 2, 5, 10} block × G+π ∈ {0, 0.5, 2.5, 5} USD × λ ∈ {0.5, 1, 2} = **60 tổ hợp**. G+π và λ giữ đúng lưới v1
+  (không mở rộng λ dù v1 chạm biên λ=2 – mở rộng theo kết quả v1 là chọn theo số liệu). G = 0, π = G+π.
+- Chọn tổ hợp L nhỏ nhất (đồng hạng: k nhỏ hơn, rồi G+π nhỏ hơn, rồi λ gần 1). ĐẠT hiệu chỉnh = tổ hợp đó đạt cả 4
+  mục tiêu §7 oct2025; không đạt → §7 dưới. ĐẠT → khoá tham số, chạy kiểm định jan2026 đúng một lần, rồi Q1–Q3.
+- Báo cáo kèm toàn bảng 60 tổ hợp, baseline §8, và phân rã v1 (Làm rõ v1 (1)–(4)): XB âm, nhóm "từ chối – thoát",
+  số lệnh tự thu nhỏ (x\* < X), phân phối x\*/X, nợ treo, dust.
+
+## §6 Cổng engine (trước hiệu chỉnh)
+- Cổng §6b v1 vẫn mang nhãn **"KHÔNG ĐẠT, đã giải thích"** (1/619 vị thế lệch HF 2.34e-6), áp cho mọi báo cáo v2.
+- **Cổng v2** (bắt buộc, không đạt → không chạy, sửa mã v2): engine v2 với g=1, k=0, không impact, G+π = 0, không tự
+  cứu, trên **đường giá sự kiện oct2025** vs `stress.run_v3` (engine wei, không sửa) chạy trên CÙNG dãy thời điểm E.
+  Tiêu chí §6b đã lệch: số vụ lệch ≤ 1%, tổng XB và tổng nợ trả lệch ≤ 1%, HF lệch ≤ 1e-6 tương đối ở các bước có nợ
+  ≥ $1 VÀ thế chấp ≥ $100; báo cáo cả theo chữ gốc §6b. Vị thế 0xd429…0958 lệch như v1 → ghi chung nhãn trên.
+- Unit test bắt buộc: x\* ≤ X và π(x\*) ≥ π; π(min(X, x\* + X·2⁻²⁸)) < π khi x\* < X; không impact → x\* = X.
+
+## §7 Quy tắc dừng
+- v2 hiệu chỉnh **đúng MỘT lần** trên lưới §5. KHÔNG ĐẠT → dừng, viết báo cáo kết quả âm (kèm bảng 60 tổ hợp và so
+  v1), KHÔNG thêm sửa đổi rồi chạy lại trên prereg này; mọi hướng tiếp theo là prereg mới.
+- Lỗi mã phát hiện SAU khi chạy: sửa được nếu lỗi là sai khác với chữ prereg (có test tái hiện), chạy lại, báo cáo
+  CẢ hai kết quả và ghi "Lệch prereg"; không được coi "lỗi" một hành vi đúng chữ prereg mà cho số xấu.
+- Kiểm định THUA: như v1 (Q1–Q3 vẫn chạy, nhãn "mô hình chưa đạt kiểm định", chỉ chiều/thứ hạng).
+
+## §8 Ước lượng tính toán và dữ liệu
+- **Bước 0 (RPC, Jarvis, cache SQLite)**: tại đầu và cuối mỗi cửa sổ: `getSourceOfAsset` cho 60 tài sản; đi cây nguồn
+  (adapter → feed gốc/tỷ giá → proxy → `aggregator()`); ước ≤ 60 × 6 × 2 × 2 ≈ 1,500 `eth_call`. Ra danh sách
+  (tài sản, nhóm A–E, công thức, aggregator) → điền CTE `feeds`.
+- **BigQuery** (`data/sql/sim_oracle_updates.sql`): `crypto_ethereum.logs`, 2 cửa sổ như v1 (lọc partition
+  `block_timestamp` + block + topic0 + address). Dung lượng quét: đo sau bằng dry-run, chưa ước lượng.
+- **Số bước sự kiện** (ước, oct): ≥ 673 (điểm lưới có ≥ 1 tài sản không-liên-tục đổi giá / 858); trên thực tế nhiều
+  cập nhật trong 25 block lúc sập → ước 1,500–4,000 block sự kiện, thời điểm đánh giá ≤ 2× (E ∪ E+k). jan2026 chưa
+  ước (không xem dữ liệu jan). Chi phí ≈ (số thời điểm / 859) × thời gian v1 × hệ số chia đôi (≤ 1 + 39/lệnh bị
+  thiếu lãi); đo trên 1 tổ hợp trước, báo cáo; quá ngân sách → giảm theo thứ tự §9 v1, không đổi metric/ngưỡng.
+
+## §9 Hạn chế và minh bạch
+- Vẫn: vị thế đóng băng từ block đầu (không phát lại vay/trả của người vay – ứng viên cho bước sau, cần prereg mới);
+  survivorship; một liquidator đại diện, không cạnh tranh/gas auction; G/π giả định; impact chỉ Uniswap, không phản
+  hồi vào oracle; chỉ V3 Core; cbBTC không route.
+- Mới: tỷ giá nhóm C gán ở điểm lưới (≤ 25 block, ≤ 3.4e-4); nhóm D nội suy; nguồn SVR/OEV (nếu bước 0 thấy) có thể
+  làm giá oracle đổi cùng tx thanh lý – kiểm §3c phát hiện, không mô hình riêng; chia đôi có thể bỏ sót khoảng đạt
+  hẹp < X/16; trạng thái pool lấy trước block (bỏ qua swap cùng block).
+- **Minh bạch**: trước khi soạn v2, Jarvis/chủ dự án đã thấy (i) số tổng hợp jan2026 ở thiết lập baseline v1
+  (2026-11-20: không impact 4,271 vụ, XB $0.73M; có impact XB âm, nợ treo $212–348M), (ii) toàn bộ kết quả v1 trên
+  oct2025 (§7 v1, 3 báo cáo điều tra). Không tham số v2 nào (lưới k, cỡ chia đôi, cửa sổ phục hồi 25 block, nhóm
+  nguồn giá) chọn theo các số đó; lưới G+π, λ, mục tiêu, sai số chép nguyên v1. Bản nháp này soạn mà không đọc kết
+  quả/cohort jan2026 (chỉ danh sách tài sản trong `price_paths/jan2026.json`).
+
+## §10 Không được đổi sau khi chốt
+Mọi mục §11 v1; thêm: thuật toán §2 (lưới 16, 24 vòng, quy tắc bụi); định nghĩa E, nhóm A–E, quy tắc tỷ giá C/D,
+tiêu chí kiểm chứng §3c; cửa sổ phục hồi 25 block; quy đổi §3e; bootstrap §4; lưới 60 tổ hợp và quy tắc đồng hạng §5;
+cổng §6; quy tắc dừng §7. Chốt bằng commit hash file này + sha256 file dữ liệu (snapshot, `sim_oracle_updates` đầu ra,
+`sim_uni_*`) trước lần chạy đầu. Thay đổi sau đó ghi "Lệch prereg v2" (ngày, lý do), báo cáo cả bản theo chữ gốc.
