@@ -192,6 +192,23 @@ def test_deep_uniswap_costs_the_pool_fee(setup):
     assert (rate[~routed] == 0).all() and run.unfilled_usd().sum() == 0
 
 
+def test_block_impact_matches_grid_one_block_later():
+    """v2 §3d: trạng thái tại block g+1 (swap < g+1) = trạng thái lưới v1 tại g (swap <= g); impact trùng."""
+    from liqex.sim import impact_model as im
+
+    if not (im.DATA / "sim_uni_swaps.csv").exists() or not (im.DATA / "sim_uni_ticks_oct2025.npz").exists():
+        pytest.skip("Uniswap data for oct2025 missing")
+    grid_m = im.UniImpact("oct2025")
+    g = grid_m.state["blocks"]
+    blk = im.BlockUniImpact("oct2025", int(g[0]), int(g[-1]) + 1)
+    for k in ("sqrt_price_x96", "liquidity", "tick"):
+        np.testing.assert_array_equal(blk.state[k][:, g + 1 - blk.start], grid_m.state[k], err_msg=k)
+    sells = {im.WETH: (500.0, 2e6), "0x514910771af9ca656af840dff83e8264ecf986ca": (5e4, 1e6)}
+    for t in (0, 11, 12, 400, len(g) - 1):
+        a, b = grid_m.impact(t, sells), blk.impact(int(g[t]) + 1, sells)
+        assert a.cost == pytest.approx(b.cost, rel=1e-12) and a.unfilled == pytest.approx(b.unfilled, rel=1e-12)
+
+
 def test_no_impact_columns_are_zero(setup):
     base = setup[3]
     assert all((base.events[k] == 0).all() for k in rp.IMPACT_KEYS)

@@ -21,6 +21,7 @@ import numpy as np
 from liqex.ingest.price_path import PricePath
 from liqex.sim import fast_min as fm
 from liqex.sim import fast_v3 as fv
+from liqex.sim import sizing as sz
 from liqex.sim.agents import Borrower, Liquidator, keep_rows, top_up
 
 MAX_LIQ_PER_POINT = 20  # stress.MAX_LIQ_PER_POINT
@@ -444,4 +445,284 @@ def run_path(
         min_dust_debt_usd=_hanging(bm, p_end, dusty_m) if bm is not None else None,
         refused_by_asset=rstats,
         min_refused_by_asset=rstats_m if bm is not None else None,
+    )
+
+
+# ============================================================================ v2 (prereg-montecarlo-v2)
+class _WindowAccept(_Accept):
+    """:class:`_Accept` với V khởi đầu = lượng bán trong cửa sổ phục hồi (v2 §2, §3d).
+
+    ``t`` = chỉ số thời điểm đánh giá (trạng thái pool của hook impact), ``block`` = block của nó. Chi phí
+    biên của một lệnh = ``C(V + v) − C(V)`` tại trạng thái pool của ``t``; :meth:`commit` ghi lượng bán
+    mới của thời điểm này vào ``window``."""
+
+    def __init__(self, liq: Liquidator, t: int, n_assets: int, window: sz.Window, block: int):
+        super().__init__(liq, t, n_assets)
+        self.window, self.block = window, block
+        self.tok, self.usd = window.volume(block)
+        self.tok0, self.usd0 = self.tok.copy(), self.usd.copy()
+        if self.usd.any():
+            self.cur = self._total(self.tok, self.usd)
+
+    def _total(self, tok: np.ndarray, usd: np.ndarray) -> np.ndarray:
+        return np.array([x.sum() for x in self.liq.impact(self.t, tok, usd)])
+
+    def trial(self, c: int, sold: float, usd: float) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        """(chi phí biên [cost, unfilled, skipped], tổng mới, tok mới, usd mới) nếu bán thêm ``sold`` của cột ``c``."""
+        if usd <= 0:
+            return np.zeros(3), self.cur, self.tok, self.usd
+        tok, us = self.tok.copy(), self.usd.copy()
+        tok[c] += sold
+        us[c] += usd
+        new = self._total(tok, us)
+        return new - self.cur, new, tok, us
+
+    def commit(self) -> None:
+        self.window.add(self.block, self.tok - self.tok0, self.usd - self.usd0)
+
+
+def _sized_round(sub: fv.Batch, p: np.ndarray, liq: Liquidator, acc: _WindowAccept | None,
+                 sizing: bool = True, dust_shrink: bool = True):  # fmt: skip
+    """Một vòng lệnh (mỗi vị thế ≤ 1 lệnh) với cỡ tự thu nhỏ §2; thứ tự nhận như :class:`_Accept`.
+
+    Trả ``(after, ran, rec, dust, bad)``: ``bad`` = từ chối vì lãi; ``dust`` = từ chối vì bụi. ``rec`` của dòng
+    bị từ chối mang số đo của lệnh cỡ X (cho thống kê). ``sizing=False``: chỉ thử X (như v1);
+    ``dust_shrink=False``: X/x* để lại bụi → từ chối luôn (như v1)."""
+    pr = sz.prepare(sub, p, liq.g)
+    n = sub.n
+    seized, repaid, fee, xs = np.zeros(n), np.zeros(n), np.zeros(n), np.zeros(n)
+    capped = np.zeros(n, dtype=bool)
+    marg, ran, dust, bad = np.zeros((3, n)), np.zeros(n, dtype=bool), np.zeros(n, dtype=bool), np.zeros(n, dtype=bool)
+    s_usd, b_usd = np.zeros(n), np.zeros(n)
+    cand = [i for i in np.flatnonzero(pr.x_max > 0) if sz.amounts(pr, i, pr.x_max[i])[1] > 0]
+    ratio = {i: 1.0 - 1.0 / pr.bonus[i] for i in cand}
+    for i in sorted(cand, key=lambda i: -ratio[i]):
+        pc, pd, c = pr.pc[i], pr.pd[i], int(pr.col[i])
+        memo: dict[float, tuple] = {}
+
+        def evaluate(x: float, i=i, pc=pc, pd=pd, c=c, memo=memo):
+            if x not in memo:
+                s, r, f, cap = sz.amounts(pr, i, x)
+                tr = (np.zeros(3), None, None, None) if acc is None else acc.trial(c, s, s * pc)
+                memo[x] = (s, r, f, cap, s * pc - r * pd, tr)
+            return memo[x]
+
+        def ok(x: float) -> bool:
+            e = evaluate(x)
+            return e[4] - e[5][0][0] - liq.gas >= liq.min_profit - PROFIT_TOL
+
+        x_max = float(pr.x_max[i])
+        x = sz.find_size(ok, x_max) if sizing else (x_max if ok(x_max) else None)
+        if x is not None and sz.leaves_dust(pr, i, x):
+            x2 = sz.dust_cap(pr, i, x) if dust_shrink else 0.0
+            x = x2 if x2 > 0 and ok(x2) else None
+            dust[i] = x is None
+        e = evaluate(x_max if x is None else x)
+        s_usd[i], b_usd[i], marg[:, i] = e[0] * pc, e[4], e[5][0]
+        if x is None:
+            bad[i] = not dust[i]
+            continue
+        ran[i], xs[i] = True, x / x_max
+        seized[i], repaid[i], fee[i], capped[i] = e[0], e[1], e[2], e[3]
+        if acc is not None and e[5][1] is not None:
+            acc.cur, acc.tok, acc.usd = e[5][1], e[5][2], e[5][3]
+    after, bad_debt = fv.settle(sub, p, ran, pr.col, pr.dbt, repaid, seized, capped)
+    rows = np.arange(n)
+    rec = {
+        "col": pr.col, "sold": seized, "debt_repaid_usd": repaid * pr.pd, "seized_usd": np.where(ran, seized * pr.pc, s_usd),
+        "bonus_usd": b_usd, "protocol_fee_usd": fee * p[rows, pr.col], "bad_debt_usd": bad_debt,
+        "impact_usd": marg[0], "unfilled_usd": marg[1], "skipped_usd": marg[2],
+        "profit_usd": b_usd - marg[0] - liq.gas, "x_frac": xs,
+    }  # fmt: skip
+    return after, ran, rec, dust, bad
+
+
+EVENT_KEYS_V2 = (*EVENT_KEYS, "x_frac")
+
+
+def _point_v2(b, price, t, block, rows, hf_floor, max_liq, ev, liq: Liquidator, blocked, dusty, rstats,
+              win: sz.Window, minimum: bool, sizing: bool, dust_shrink: bool) -> int:  # fmt: skip
+    """Một làn tại thời điểm ``t`` (block ``block``): như :func:`_liquidate_point` nhưng lệnh luật tự thu
+    nhỏ (§2) và chi phí impact tính trên cửa sổ phục hồi ``win`` (§3d). Đường tối thiểu: lượng
+    ``minimum_liquidation`` giữ nguyên, nhận/từ chối theo :class:`_WindowAccept`. Trả số lệnh từ chối."""
+    # hook impact nhận BLOCK (trạng thái pool theo block, §3d); events["t"] vẫn là chỉ số thời điểm
+    acc = None if liq.impact is None else _WindowAccept(liq, block, b.coll.shape[1], win, block)
+    refused = 0
+    for k in range(1, max_liq + 1):
+        if rows.size == 0:
+            break
+        sub, p_sub = b.take(rows), price[rows]
+        hf_before = fv.health_factor(sub, p_sub)
+        if minimum:
+            after, ran0, rec = minimum_step(sub, p_sub)
+            if acc is None:
+                zero = np.zeros(sub.n)
+                rec["impact_usd"], rec["unfilled_usd"], rec["skipped_usd"] = zero, zero, zero
+                rec["profit_usd"] = liq.profit(rec)
+                ran = ran0 & (rec["profit_usd"] >= liq.min_profit - PROFIT_TOL)
+            else:
+                ran = acc.decide(rec, ran0)
+            bad, dust = ran0 & ~ran, np.zeros(sub.n, dtype=bool)
+            rec["x_frac"] = np.ones(sub.n)
+            if (ran != ran0).any():
+                after = keep_rows(sub, after, ran)
+        else:
+            after, ran, rec, dust, bad = _sized_round(sub, p_sub, liq, acc, sizing, dust_shrink)
+        refused += int(bad.sum())
+        if rstats is not None and bad.any():
+            _add_refused(rstats, rec, bad)
+        blocked[rows[bad]] = True
+        blocked[rows[ran | dust]] = False
+        dusty[rows[dust]] = True
+        dusty[rows[ran | bad]] = False
+        if not ran.any():
+            break
+        hf_after = fv.health_factor(after, p_sub)
+        cnt = int(ran.sum())
+        ev["t"].append(np.full(cnt, t))
+        ev["k"].append(np.full(cnt, k))
+        ev["pos"].append(rows[ran])
+        ev["hf_before"].append(hf_before[ran])
+        ev["hf_after"].append(hf_after[ran])
+        for key, val in rec.items():
+            ev[key].append(val[ran])
+        b.put(rows, after)
+        rows = rows[ran & (hf_after < hf_floor)]
+    if acc is not None:
+        acc.commit()
+    return refused
+
+
+@dataclass
+class PathRunV2(PathRun):
+    blocks: np.ndarray | None = None  # (T,) block của mỗi thời điểm đánh giá (events["t"] trỏ vào đây)
+    is_event: np.ndarray | None = None  # (T,) bool: thời điểm thuộc E (giá đổi)
+
+
+class _Lane:
+    """Trạng thái một làn (luật hoặc tối thiểu) theo thời gian block."""
+
+    def __init__(self, b: fv.Batch, minimum: bool, will: np.ndarray, window: int):
+        n, n_a = b.n, b.coll.shape[1]
+        self.b, self.minimum = b, minimum
+        self.floor = 1.0 - MIN_HF_EPS if minimum else 1.0
+        self.ev: dict[str, list[np.ndarray]] = {k: [] for k in EVENT_KEYS_V2}
+        self.due = np.full(n, -1)
+        self.blocked, self.dusty = np.zeros(n, dtype=bool), np.zeros(n, dtype=bool)
+        self.rstats = new_refused_stats(n_a)
+        self.will, self.res = will, _Rescue.new(will)
+        self.win = sz.Window(n_a, window)
+        self.pending: set[int] = set()  # block mà làn phải xét dù không có sự kiện (trễ k, tự cứu r)
+        self.refused: list[int] = []
+
+    def step(self, price, ti, block, is_event, liq: Liquidator, bor: Borrower, max_liq, sizing, dust_shrink,
+             push: Callable[[int], None]) -> np.ndarray:  # fmt: skip
+        """HF tại block (sau tự cứu, trước thanh lý); chỉ hành động nếu block ∈ E hoặc làn có lịch ở block."""
+        k = liq.delay
+        hf = fv.health_factor(self.b, price)
+        if not is_event and block not in self.pending:
+            self.refused.append(0)
+            return hf
+        self.pending.discard(block)
+
+        def later(blk: int) -> None:
+            if blk > block:
+                self.pending.add(blk)
+                push(blk)
+
+        if self.will.any():
+            hf = _rescue(self.b, price, block, hf, self.res, bor, None, None)
+            for a in np.unique(self.res.at[self.res.at > block]):
+                later(int(a))
+        under = hf < self.floor
+        self.due[under & (self.due < 0)] = block + k
+        rows = np.flatnonzero(under & (self.due == block))
+        self.due[self.due == block] = -1
+        if k > 0 and under.any():
+            later(block + k)
+        n_ref = _point_v2(self.b, price, ti, block, rows, self.floor, max_liq, self.ev, liq, self.blocked,
+                          self.dusty, self.rstats, self.win, self.minimum, sizing, dust_shrink)  # fmt: skip
+        if k > 0 and rows.size:  # k đếm lại từ đầu nếu HF còn < 1 sau thanh lý (Làm rõ v1)
+            again = rows[fv.health_factor_rows(self.b, price, rows) < self.floor]
+            if again.size:
+                self.due[again] = block + k
+                later(block + k)
+        self.refused.append(n_ref)
+        return hf
+
+
+def run_path_v2(
+    batch: fv.Batch,
+    price0: np.ndarray,
+    blocks: np.ndarray,
+    ratios: np.ndarray,
+    *,
+    liquidator: Liquidator | None = None,
+    borrower: Borrower | None = None,
+    rng: np.random.Generator | None = None,
+    with_minimum: bool = True,
+    max_liq_per_point: int = MAX_LIQ_PER_POINT,
+    sizing: bool = True,
+    dust_shrink: bool = True,
+    window: int = 25,
+    end_block: int | None = None,
+) -> PathRunV2:
+    """Đường v2 theo thời gian sự kiện (prereg v2 §2–§3).
+
+    ``blocks`` (M,) = dãy block sự kiện E tăng dần (phần tử đầu = block snapshot), ``ratios`` (M, A) = giá cuối
+    block e / giá snapshot. Giá tại block b = giá sự kiện cuối ≤ b. Thời điểm đánh giá = E ∪ (E + k) (≤
+    ``end_block``, mặc định E cuối) cộng các block lịch đếm lại k / tự cứu r. ``liquidator.delay`` = k và
+    ``borrower.r`` = r tính bằng BLOCK. Hook ``liquidator.impact(block, tok, usd)`` nhận block.
+    """
+    import heapq
+
+    liq = liquidator or Liquidator()
+    bor = borrower or Borrower()
+    E = np.asarray(blocks, dtype=np.int64)
+    end = int(E[-1]) if end_block is None else int(end_block)
+    n = batch.n
+    will = np.zeros(n, dtype=bool) if bor.p <= 0 else rng.random(n) < bor.p
+    lanes = [_Lane(batch.copy(), False, will, window)]
+    if with_minimum:
+        lanes.append(_Lane(batch.copy(), True, will, window))
+    e_set = set(E.tolist())
+    heap = sorted(e_set | {int(e) + liq.delay for e in E})
+    heapq.heapify(heap)
+    seen: set[int] = set()
+    times, hf_series = [], []
+    price = price0 * ratios[0]
+    while heap:
+        blk = heapq.heappop(heap)
+        if blk in seen or blk > end:
+            continue
+        seen.add(blk)
+        ti = len(times)
+        times.append(blk)
+        j = max(int(np.searchsorted(E, blk, side="right")) - 1, 0)
+        price = price0 * ratios[j]
+        ev_now = blk in e_set
+        push = lambda x: heapq.heappush(heap, x)
+        hf_series.append(lanes[0].step(price, ti, blk, ev_now, liq, bor, max_liq_per_point, sizing, dust_shrink, push))
+        for ln in lanes[1:]:
+            ln.step(price, ti, blk, ev_now, liq, bor, max_liq_per_point, sizing, dust_shrink, push)
+    r, m = lanes[0], (lanes[1] if with_minimum else None)
+    t_arr = np.array(times, dtype=np.int64)
+    return PathRunV2(
+        hf=np.array(hf_series),
+        events=_events(r.ev),
+        final=r.b,
+        min_events=_events(m.ev) if m else None,
+        min_final=m.b if m else None,
+        topup_usd=r.res.usd,
+        min_topup_usd=m.res.usd if m else None,
+        hanging_debt_usd=_hanging(r.b, price, r.blocked),
+        min_hanging_debt_usd=_hanging(m.b, price, m.blocked) if m else None,
+        refused=np.array(r.refused, dtype=int),
+        min_refused=np.array(m.refused, dtype=int) if m else None,
+        dust_debt_usd=_hanging(r.b, price, r.dusty),
+        min_dust_debt_usd=_hanging(m.b, price, m.dusty) if m else None,
+        refused_by_asset=r.rstats,
+        min_refused_by_asset=m.rstats if m else None,
+        blocks=t_arr,
+        is_event=np.isin(t_arr, E),
     )

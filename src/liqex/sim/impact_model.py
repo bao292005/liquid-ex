@@ -185,3 +185,40 @@ class ColumnImpact:
             a = self.assets[j]
             out[:, j] = r.cost[a], r.unfilled[a], r.skipped[a]
         return out[0], out[1], out[2]
+
+
+class BlockUniImpact(UniImpact):
+    """:class:`UniImpact` theo BLOCK (prereg v2 §3d): ``t`` truyền vào là số block ``b`` trong ``[start, end]``.
+
+    Trạng thái pool tại b = sau swap cuối có block < b (``data/sim_uni_swaps.csv``; chưa có swap → trạng thái
+    đầu đợt ``sim_uni_init.json``); hồ sơ tick = hồ sơ mỗi giờ mới nhất có block điểm lưới <= b (như v1).
+    """
+
+    def __init__(self, era: str, start: int, end: int, data_dir: Path = DATA,
+                 no_route: tuple[str, ...] = NO_ROUTE_RESEARCH):  # fmt: skip
+        from liqex.sim import uni_state
+
+        super().__init__(era, data_dir, no_route)
+        self.start = int(start)
+        blocks = np.arange(self.start, int(end) + 1, dtype=np.int64)
+        swaps = uni_state.load_swaps_csv(data_dir / "sim_uni_swaps.csv")
+        init = {k.lower(): v for k, v in json.loads((data_dir / "sim_uni_init.json").read_text())[era]["pools"].items()}
+        cols: dict[str, list] = {k: [] for k in ("sqrt_price_x96", "liquidity", "tick")}
+        for pool in self.state["pool"]:
+            a = str(pool).lower()
+            s = swaps.get(a)
+            if s is not None:
+                m = (s.blocks >= self.start) & (s.blocks <= end)
+                s = uni_state.PoolSwaps(s.blocks[m], s.sqrt_price_x96[m], s.liquidity[m], s.tick[m])
+            r = init[a]
+            ini = uni_state.InitState(int(r["sqrt_price_x96"]), int(r["liquidity"]), r["tick"])
+            st = uni_state.state_series(s, ini, blocks - 1, self.start)  # block <= b − 1 ⇔ < b
+            for k, col in cols.items():
+                col.append(st[k])
+        grid = self.state["blocks"]
+        self.grid_state = self.state
+        self.state = {**self.state, "blocks": blocks, **{k: np.vstack(v) for k, v in cols.items()}}
+        self.ticks = {**self.ticks, "mark_idx": grid[self.ticks["mark_idx"]] - self.start}
+
+    def impact(self, t: int, sells: dict[str, tuple[float, float]], lam: float = 1.0) -> StepImpact:
+        return super().impact(int(t) - self.start, sells, lam)
