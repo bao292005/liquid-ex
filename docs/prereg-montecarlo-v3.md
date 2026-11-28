@@ -172,3 +172,28 @@ chạy đầu. Thay đổi sau đó ghi "Lệch prereg v3" (ngày, lý do), báo
 5. Định danh liquidator: `tx.to` (đề xuất) hay trường `liquidator` của sự kiện hay `tx.from`?
 6. Trễ: trung vị (tất định, đề xuất) hay phân phối thực nghiệm (cần R lần lặp seed, ×R thời gian)?
 7. Mốc 80%/tối đa 8 loại, ngưỡng swap 50% cho KHO – giữ hay đổi (phải quyết trước khi xem đầu ra SQL).
+
+## Làm rõ v3 (2026-11-28, sau ước lượng §3, TRƯỚC mọi mô phỏng v3)
+- Dữ liệu bot (BigQuery 30.4 GB, chỉ oct2025): `data/sim_liq_q1_events.csv` (916/916 vụ khớp cohort theo (tx, log_index)),
+  `sim_liq_q2_bots.csv`, `sim_liq_q3_oracle_pos.csv`. Ước lượng `scripts/sim_liquidators_v3.py` (commit a1f8d10) →
+  `data/sim_liquidators_oct2025.json`. R1: keccak256(20 byte user), bit thấp nhất byte cuối 0 → A (315 user/468 vụ),
+  1 → B (314/448). Cụm = thành phần liên thông (tx.to, tx.from) trên vụ nửa A; 7 cụm = 81.0% → M = 7 + đuôi = 8; c = 1.
+- Kết quả ước lượng (nửa A): 7/8 loại DEX (tỷ lệ tx có swap 0.83–0.98), 1 loại KHO (0xf057…, 19 vụ, I = $1.51M/block);
+  d_j ∈ {0, 0.5, 2, 3, 9.5, 10, 10.5, 753.5}; θ_j 0.39–1.41.
+- Chủ dự án quyết, đúng chữ prereg (không chỉnh theo dữ liệu): (1) θ_j > 1 (0xad21…, θ = 1.407) GIỮ – loại đó không bao
+  giờ ra lệnh; (2) d_j làm tròn LÊN số nguyên block (0.5 → 1, 9.5 → 10, 10.5 → 11, 753.5 → 754); (3) d = 753.5 của
+  0x1f2f… GIỮ (nhiều khả năng do vị thế đóng băng – ghi hạn chế); (4) I_j ước lượng chỉ từ vụ nửa A (có thể thấp hơn
+  thật) – giữ; (5) θ dùng bonus cả tx kể cả vụ nửa B trong cùng tx (43 tx) – giữ; (6) đuôi là một loại gộp.
+- **DỰ ĐOÁN GHI TRƯỚC KHI CHẠY (Jarvis, 2026-11-28):** v3 **KHÔNG ĐẠT** hiệu chỉnh, N vẫn ≈ 550–650. Lý do: dữ liệu cho
+  thấy gần như không có bot tồn kho (cơ chế chính v3 dựa vào); bot thật có bán qua DEX nhưng qua aggregator/nhiều pool
+  – nghĩa là mô hình impact một-pool Uniswap v3 nhiều khả năng quá bi quan, không phải thiếu cạnh tranh. Phát hiện phụ:
+  bot trả phí ưu tiên ≈ 39–141% bonus (đa số 63–75%) – tiêu tán lợi nhuận do cạnh tranh, quan sát trực tiếp.
+
+## CHỐT v3 (2026-11-28) – sha256 thêm vào 18 file của mục "CHỐT v2" (v3 kiểm cả hai danh sách)
+```
+544701667274da785f01749e22012206bc50cbb0f94ac3411ad1e97c94020495  data/sim_liq_q1_events.csv
+8b7e83dffc7ac9667144433cff735eb2446409c0a9ec5b63940e10325d361014  data/sim_liq_q2_bots.csv
+1542539c765eaf857172969af4cc748335d0bfeb0b52cf5a6d7a78b6a13ad6a1  data/sim_liq_q3_oracle_pos.csv
+164a0196553596e4c69347e9c90c222702e1b0307041250c3a9da0a06fa83327  data/sim_liquidators_oct2025.json
+```
+Từ đây mọi thay đổi ghi "Lệch prereg v3". Hiệu chỉnh §4 (12 tổ hợp) chạy ĐÚNG MỘT LẦN; trượt → báo cáo cuối v1–v3.
