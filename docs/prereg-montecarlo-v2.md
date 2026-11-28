@@ -208,3 +208,20 @@ Từ đây mọi thay đổi ghi "Lệch prereg v2". Hiệu chỉnh §5 chạy �
   E, vì engine wei không có đường tối thiểu. (2) Đồng hạng "λ gần 1" = |λ − 1| nhỏ hơn (λ = 0.5 thắng λ = 2 – bảo thủ).
   (3) Nợ treo b2 = vị thế HF < 1 cuối kịch bản không thuộc b1 hay dust. (4) Baseline v1 lấy lại từ
   `data/sim_calib_oct2025.json` (L 0.500), không chạy lại.
+
+## KẾT QUẢ HIỆU CHỈNH v2 (oct2025, 2026-11-28, chạy MỘT lần, commit 2cbc13f) – KHÔNG ĐẠT → DỪNG theo §7
+`data/sim_calib_v2_oct2025.json` (gitignored), log 60 tổ hợp, sha256 dữ liệu khớp mục CHỐT.
+| | N (916) | XB ($3.88M) | Nợ trả ($122.3M) | User ≥1 lần (≥75%, mẫu 629) | L |
+|---|---|---|---|---|---|
+| Chọn: k=5 block, G+π=0.5, λ=2 | 605 (−34% ✗) | $2.63M (−32% ✓) | $95.0M (−22% ✓) | 75.2% ✓ | 0.804 |
+| Baseline §8 v2 (wei, đường sự kiện) | 1,024 (+12% ✓) | $5.31M (+37% ✗) | $281.4M (+130% ✗) | 95.1% ✓ | **0.425** |
+| Baseline v1 lưới 25 block (tham khảo) | 947 | $6.19M | $298.7M | 94.8% | 0.500 |
+| Chọn + cbBTC theo §4 gốc | 604 | $2.41M | $76.5M | 74.2% | 0.894 |
+- Hiệu chỉnh KHÔNG ĐẠT: 3/4 tiêu chí đạt, trượt số vụ N. Có giá trị thêm so với baseline v2: KHÔNG (0.804 > 0.425).
+  Theo §7: dừng; không chạy kiểm định jan2026, không Q1–Q3; viết báo cáo kết quả âm. Nhãn cổng: "KHÔNG ĐẠT, đã giải thích".
+- Quan sát (mô tả, không phải kết luận đã kiểm): ở MỌI 60 tổ hợp N nằm trong 548–616, không tổ hợp nào gần 916, và không
+  đổi nhiều theo k, G+π, λ → khoảng thiếu ~1/3 số vụ là do cấu trúc mô hình, không do tham số. So với v1 (N 554, L 0.762):
+  v2 cải thiện nhẹ N và tiêu chí user, nhưng L vẫn kém baseline. Ứng viên giải thích (CHƯA kiểm, cần nghiên cứu mới):
+  (i) liquidator thật chia một vị thế thành nhiều lệnh nhỏ vì cạnh tranh/gas – mô hình một liquidator lấy lượng lớn nhất
+  có lãi nên ra ít vụ hơn; (ii) vị thế đóng băng (không phát lại vay/trả); (iii) N đếm số vụ nên nhạy với cách chia lệnh
+  hơn là với lượng bị thanh lý.
