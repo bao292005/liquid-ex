@@ -197,3 +197,12 @@ chạy đầu. Thay đổi sau đó ghi "Lệch prereg v3" (ngày, lý do), báo
 164a0196553596e4c69347e9c90c222702e1b0307041250c3a9da0a06fa83327  data/sim_liquidators_oct2025.json
 ```
 Từ đây mọi thay đổi ghi "Lệch prereg v3". Hiệu chỉnh §4 (12 tổ hợp) chạy ĐÚNG MỘT LẦN; trượt → báo cáo cuối v1–v3.
+
+## Làm rõ sau chốt v3 (2026-11-28, trước lần chạy hiệu chỉnh; chọn cách đơn giản nhất đúng chữ)
+- Cổng v3-a và v3-b ĐẠT (`scripts/sim_gate_v3.py`, `data/sim_gate_v3_oct2025.json`): M = 1 trùng từng dòng run_path_v2,
+  tổ hợp k=5 ra N 605 như v2. (a) b_j tính trên trạng thái và V đầu block; (b) đường tối thiểu dùng k = min d_j của các
+  loại ra lệnh được, có impact nếu có ≥ 1 loại DEX ra lệnh được; (c) loại không ra được lệnh ở một vị thế bỏ các lượt
+  còn lại trong block đó; (d) sau một lệnh mà HF < 1 → đếm lại trễ cho mọi loại; loại đến hạn mà không chạy được → đếm
+  lại riêng loại đó (như v2); (e) lượt KHO bị bỏ vì hết I_j đếm riêng (kho_cap_limited), không tính là từ chối.
+- Quan sát smoke (40 vị thế, KHÔNG phải kết quả): loại KHO 0xf057… chiếm phần lớn số vụ vì d làm tròn lên 1 block
+  (sớm hơn DEX nhanh nhất 2 block) và không chịu impact.
