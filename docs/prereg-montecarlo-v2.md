@@ -152,3 +152,18 @@ Mọi mục §11 v1; thêm: thuật toán §2 (lưới 16, 24 vòng, quy tắc b
 tiêu chí kiểm chứng §3c; cửa sổ phục hồi 25 block; quy đổi §3e; bootstrap §4; lưới 60 tổ hợp và quy tắc đồng hạng §5;
 cổng §6; quy tắc dừng §7. Chốt bằng commit hash file này + sha256 file dữ liệu (snapshot, `sim_oracle_updates` đầu ra,
 `sim_uni_*`) trước lần chạy đầu. Thay đổi sau đó ghi "Lệch prereg v2" (ngày, lý do), báo cáo cả bản theo chữ gốc.
+
+## Làm rõ v2 (chi tiết dữ liệu đầu vào, trước mọi lần chạy mô phỏng v2)
+- 2026-11-28 – bước 0 (commit 34441d9): cây nguồn giá 55/60 tài sản; 32 aggregator (26 OCR2, 5 SVR DualAggregator: ETH,
+  BTC, AAVE, LINK, USDC); giá tính lại khớp getAssetPrice tại block đầu (diff = 0). BigQuery 21.37 GB → 20,358 log
+  (`data/sim_oracle_updates.csv`).
+- 2026-11-28 – **§3a, giá "trông thấy" với SVR**: round SVR (có SecondaryRoundIdUpdated cùng tx) có hiệu lực ngay; round
+  primary có hiệu lực ở block sớm nhất giữa (a) block có SecondaryRoundIdUpdated của round đó và (b) block đầu tiên có
+  timestamp − t_primary > 60 s. Suy từ dữ liệu (cutoff 60/61 s → 0 lệch; bỏ quy tắc → A/B chỉ khớp 97.75% oct). Đây là
+  định nghĩa đường giá, không phải tham số hiệu chỉnh.
+- 2026-11-28 – §3b: bước nhảy tỷ giá nhóm C tại điểm lưới CÓ tạo block trong E. sDAI xếp nhóm **D** (tỷ giá đổi gần như
+  mọi điểm lưới, ~5e-6/lần – hành vi tăng liên tục; nợ D0 = 0%). Đổi nguồn (AssetSourceUpdated: MKR, USDtb ở jan) có hiệu
+  lực từ chính block đó (giá cuối block). Tài sản đổi nguồn nhưng không có trong đường v1 (0x3de0…, 0xaebf…) bị bỏ.
+- 2026-11-28 – **Kiểm chứng §3c: ĐẠT cả hai đợt**, mọi nhóm A–E 0 cặp lệch > 1e-8 (oct 47,254 cặp; jan 103,080 cặp),
+  0 điểm lưới v1 đổi giá mà thiếu sự kiện; không tài sản nào phải nội suy lưới. |E| = 1,860 block (oct, 39 tài sản liên
+  quan), 4,392 (jan, 46); khoảng cách trung vị 5 block. Đầu ra `data/sim_event_path_{oct2025,jan2026}.npz`.
