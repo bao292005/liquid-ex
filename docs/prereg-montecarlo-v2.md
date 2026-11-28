@@ -167,3 +167,37 @@ cổng §6; quy tắc dừng §7. Chốt bằng commit hash file này + sha256 f
 - 2026-11-28 – **Kiểm chứng §3c: ĐẠT cả hai đợt**, mọi nhóm A–E 0 cặp lệch > 1e-8 (oct 47,254 cặp; jan 103,080 cặp),
   0 điểm lưới v1 đổi giá mà thiếu sự kiện; không tài sản nào phải nội suy lưới. |E| = 1,860 block (oct, 39 tài sản liên
   quan), 4,392 (jan, 46); khoảng cách trung vị 5 block. Đầu ra `data/sim_event_path_{oct2025,jan2026}.npz`.
+- 2026-11-28 – **cổng §6 v2** (mã commit 4257586, `scripts/sim_gate_v2.py`, `data/sim_gate_v2_oct2025.json`). Chủ dự án
+  duyệt: (1) cổng so engine-với-engine chạy với `dust_shrink=False`, vì engine wei không có luật thu nhỏ vì bụi §2 (gặp
+  MustNotLeaveDust là dừng) – luật này kiểm bằng unit test và báo riêng (oct: 23 lệnh, 21 vị thế); mô phỏng hiệu
+  chỉnh/kiểm định/Q1–Q3 vẫn BẬT luật bụi như §2. Kết quả chạy có luật bụi (số vụ lệch 1.94%) ghi kèm để minh bạch.
+  (2) Kết quả cổng (dust_shrink=False, oct2025, 1,861 block E): số vụ 0/619 lệch (1,024 = 1,024) ĐẠT; nợ trả lệch 7.9e-12,
+  bonus 2.4e-9 ĐẠT; HF theo tiêu chí lệch: 1/619 vị thế (0x5847…F62A, nợ ~$90 sau lần thanh lý thứ 4) lệch 1.44e-6 > 1e-6
+  → **"KHÔNG ĐẠT, đã giải thích"** (dưới cận lượng tử hoá wei 6.2e-5; cùng loại v1), KHÔNG nới ngưỡng; HF theo chữ §6b
+  gốc: max 1.13e-3 ở 5 vị thế bụi. Vẫn chạy hiệu chỉnh, mọi báo cáo mang nhãn này.
+- 2026-11-28 – thời điểm đánh giá: E ∪ {e + k, e + 2k, … khi đếm lại sau thanh lý} ∪ {b + r của tự cứu}; với k = 0, lệnh
+  bị từ chối xét lại ở sự kiện kế tiếp (hết hạn cửa sổ phục hồi 25 block không tạo thời điểm mới). Trạng thái pool tại
+  block b = sau swap cuối có block < b; cửa sổ V gồm block hiện tại; đường tối thiểu dùng cửa sổ V riêng.
+
+## CHỐT v2 (2026-11-28) – sha256 dữ liệu đầu vào trước lần chạy hiệu chỉnh đầu tiên
+```
+b828dc4d67848701c97badd5c967ad22bc08d5093dd6eed745f4570936559455  data/sim_snapshots_oct2025.json
+9840487dee4b79359f5cc57a11fb9a1ecb2d99aff9333ff05b308e235c7e84cb  data/sim_snapshots_jan2026.json
+d3330b6cc249cc315db5ca98fc12169017cb1f70be222647a99c45c75ab5f398  data/sim_oracle_sources.json
+381922790d383ccd7c7cea0d8bc7ac3632a89d6faeccb8bc2ccf179c8cda9a21  data/sim_oracle_updates.csv
+dea1a69ab6c35fc2e576e690a42a3b0e61bd3e7f467af714661f577e9796b5aa  data/sim_event_path_oct2025.npz
+f3f6f6092fa731e173a51aa2349fb76607ddefdc899ab40f77c8689ae78a74a4  data/sim_event_path_jan2026.npz
+18b6bd67607c56df94b84a8c51b6083c1b2fb28c377269655f04bc4fc6d869e4  data/sim_uni_pools.json
+862249bc8afd6162c4652a1e9f2fe68f384060d949035e153085364efc13b133  data/sim_uni_chosen.json
+4be94cdf925fb2b945f99065dc9df5ae2573dd9bf633764536346bfdfbaba68d  data/sim_uni_init.json
+c3dae1cfffc21f0329cc365633c6a6a6fcc629c5624d449ea52d4ce7fc7c8571  data/sim_uni_swaps.csv
+2f9eadb5336b614b60811fd82d1ae79d79bbd4dd7dacd80e104cf21d06326dc1  data/sim_uni_state_oct2025.npz
+730ba1dc073aac377a7635d6e081ed3f87f1a82293bf7fca9171492658cb6686  data/sim_uni_state_jan2026.npz
+fbd1c15a5dde586cc362a95d2b153c656914534cb50b4a6df9bcd961b61edc2e  data/sim_uni_ticks_oct2025.npz
+dfe021f1a70a45f0b83e17fe85fe1b1b0bb2bffdc73ef5a0629fe0e59027a88b  data/sim_uni_ticks_jan2026.npz
+9afd982cf7cce7e1f9bf87cb4f7ccdbfbfbd7b1de1fdfb408022704eea9650f1  data/price_paths/oct2025.json
+96a16444d4cfce682403f78fb8244d56719d7d63ace10a9af79bd008a56c0aab  data/price_paths/jan2026.json
+b5af0c28dba12328dd7bed33b4432c7c486a4e455d396baa1e3591bd923fe6ac  data/cohort_cascade_oct2025_final.jsonl
+8733e0d0d16ce924b8559c1d3b318d1827a3fbc28d6b62cdf2cf99ba5ea1a855  data/cohort_cascade_jan2026_final.jsonl
+```
+Từ đây mọi thay đổi ghi "Lệch prereg v2". Hiệu chỉnh §5 chạy ĐÚNG MỘT LẦN.
