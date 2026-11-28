@@ -201,3 +201,10 @@ b5af0c28dba12328dd7bed33b4432c7c486a4e455d396baa1e3591bd923fe6ac  data/cohort_ca
 8733e0d0d16ce924b8559c1d3b318d1827a3fbc28d6b62cdf2cf99ba5ea1a855  data/cohort_cascade_jan2026_final.jsonl
 ```
 Từ đây mọi thay đổi ghi "Lệch prereg v2". Hiệu chỉnh §5 chạy ĐÚNG MỘT LẦN.
+
+## Làm rõ sau chốt (trước lần chạy hiệu chỉnh, không phụ thuộc kết quả)
+- 2026-11-28 – script `scripts/sim_calibrate_v2.py` (thử --smoke trên 40 vị thế, file riêng, không phải kết quả).
+  (1) XB của baseline v2 = Σ bonus engine wei − Σ bonus đường tối thiểu của run_path_v2 (không impact, k = 0) trên cùng
+  E, vì engine wei không có đường tối thiểu. (2) Đồng hạng "λ gần 1" = |λ − 1| nhỏ hơn (λ = 0.5 thắng λ = 2 – bảo thủ).
+  (3) Nợ treo b2 = vị thế HF < 1 cuối kịch bản không thuộc b1 hay dust. (4) Baseline v1 lấy lại từ
+  `data/sim_calib_oct2025.json` (L 0.500), không chạy lại.
