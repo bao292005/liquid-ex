@@ -1,0 +1,41 @@
+# mesa_capo — Thanh lý OAN do oracle CAPO (10/03/2026) bằng Mesa 3.x
+
+Bản **học tập**, riêng, theo phong cách repo MesaBasic: mỗi file một ví dụ tự chạy, có docstring
+"Mục tiêu / Tác nhân / Cách chạy", chú thích tiếng Việt cho người mới.
+
+> Lưu ý: số thực `float`, **KHÔNG khớp tới wei** như engine liqud-ex (`src/liqex/engine`);
+> vị thế được **dựng ngược** từ dữ liệu 22 vụ thật; **không phải tư vấn đầu tư**.
+
+## Câu chuyện
+Ngày 10/03/2026, oracle wstETH của Aave V3 Core báo 1,19395 trong khi tỷ giá thật là 1,22885
+(lệch −2,84%) suốt ~1.200 block. Các vị thế vay WETH thế chấp wstETH còn khoẻ (HF thật ≥ 1)
+bỗng có HF theo oracle < 1, bị bot thanh lý: 22 vụ, nợ bị trả $21,0M, bonus người vay mất $210K.
+
+## Danh mục
+| File | Nội dung |
+| :--- | :--- |
+| `capo_mesa.py` | Mô hình chính: `Oracle` (không phải agent), `Borrower`, `Liquidator` (`mesa.Agent`), `CapoModel` (`mesa.Model`, `DataCollector`). `demo()` chạy cửa sổ sự cố, in bảng so với thật, lưu `capo_mesa.png`. |
+| `capo_sweep.py` | Quét độ lệch oracle ε ∈ {0, −0,5%, −1%, −2%, −2,85%, −4%, −6%} → số ví bị oan / bonus mất, lưu `capo_sweep.png`. |
+| `../tests/test_mesa_capo.py` | Test: ε = 0 → 0 vụ oan; ε = −2,85% → 22 vụ oan; seed cố định → tái lập. |
+
+## Cách chạy
+```bash
+uv run python mesa_capo/capo_mesa.py
+uv run python mesa_capo/capo_sweep.py
+uv run pytest tests/test_mesa_capo.py -q
+```
+(Cần extra `mesa`: `uv sync --extra dev --extra mesa`. KHÔNG chạy `uv sync` trơn.)
+
+## Nguồn tham số (xem docstring `dung_lai_vi_the`)
+- Cửa sổ, tỷ giá, ε: `PROGRESS.md` mục "Kết quả CAPO". ε dùng 1,19395/1,22885 − 1 = −2,84%.
+- eMode 1 (ETH-correlated): LT 95%, bonus 1% — đọc từ cache RPC (`getEModeCategoryData(1)`).
+- wstETH ngoài eMode: LT 81% — kiến thức Aave, **chưa đối chiếu** cache; bonus 6% khớp dữ liệu.
+- Luật thanh lý: close factor 50%, 100% khi HF ≤ 0,95 hoặc nợ/thế chấp < $2.000 (theo `engine/v3_rules.py`).
+
+## Giới hạn cần nhớ
+1. Demo khớp dữ liệu thật (22 vụ, $21,0M, $210K) **phần lớn do cách dựng** (nợ = 2 × repaid, thế chấp suy
+   từ hf_as_priced) — đây là kiểm tra nhất quán, không phải kiểm chứng độc lập.
+2. Hai vụ ($1.099, $1.329) nhập nhằng giữa close factor 50%/100% — chọn 100%, lệch < 0,02% tổng.
+3. Chỉ 22 ví **đã bị thanh lý**; chưa có các ví thế chấp wstETH nhưng không bị thanh lý, nên chưa kiểm được
+   "mô hình có tách đúng 22 vụ oan" (việc của bước tiếp theo).
+4. Thời điểm từng vụ theo block không được mô hình hoá (bot trong mô hình xử lý ngay khi thấy).

@@ -22,3 +22,6 @@ web/dist/
 
 # Kết quả eval C‍opilot
 evals/results/
+
+# hình sinh ra khi chạy mesa_capo
+mesa_capo/*.png
