@@ -11,6 +11,7 @@ Tác nhân:
   - Oracle     : KHÔNG phải tác nhân (như CPMMPool): giá = tỷ giá thật x (1 + eps(block)).
 Mỗi bước (step) của mô hình = 1 block Ethereum.
 
+Yêu cầu (Requirements): mesa>=3, matplotlib, pandas (xem mesa_capo/requirements.txt hoặc extra mesa trong pyproject.toml)
 Dữ liệu thật: data/capo_mar2026.json (22 vụ). Chạy: uv run python mesa_capo/capo_mesa.py
 """
 import json

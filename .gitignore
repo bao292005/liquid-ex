@@ -25,3 +25,5 @@ evals/results/
 
 # hình sinh ra khi chạy mesa_capo
 mesa_capo/*.png
+# cache RPC sinh ra khi chạy app từ thư mục mesa_capo
+mesa_capo/data/

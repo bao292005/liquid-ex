@@ -1,0 +1,5 @@
+# Requirements for mesa_capo (capo_mesa.py & capo_sweep.py)
+mesa>=3.0.0
+matplotlib>=3.8.0
+numpy>=1.26.0
+pandas>=2.0.0

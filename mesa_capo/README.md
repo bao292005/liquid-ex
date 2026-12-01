@@ -15,16 +15,32 @@ bỗng có HF theo oracle < 1, bị bot thanh lý: 22 vụ, nợ bị trả $21,
 | File | Nội dung |
 | :--- | :--- |
 | `capo_mesa.py` | Mô hình chính: `Oracle` (không phải agent), `Borrower`, `Liquidator` (`mesa.Agent`), `CapoModel` (`mesa.Model`, `DataCollector`). `demo()` chạy cửa sổ sự cố, in bảng so với thật, lưu `capo_mesa.png`. |
-| `capo_sweep.py` | Quét độ lệch oracle ε ∈ {0, −0,5%, −1%, −2%, −2,85%, −4%, −6%} → số ví bị oan / bonus mất, lưu `capo_sweep.png`. |
-| `../tests/test_mesa_capo.py` | Test: ε = 0 → 0 vụ oan; ε = −2,85% → 22 vụ oan; seed cố định → tái lập. |
+| `capo_sweep.py` | Quét độ lệch oracle ε ∈ {0, −0,5%, −1%, −2%, −2,84%, −4%, −6%} → số ví bị oan / bonus mất / thiệt hại thật, lưu `capo_sweep.png`. |
+| `capo_closefactor.py` | Giữ ε = −2,84%, quét close factor {10%, 25%, 50%, 100%} → số vụ, nợ trả, bonus mất và **thiệt hại thật** (định giá theo tỷ giá thật), lưu `capo_closefactor.png`. |
+| `capo_closefactor_linhhoat.py` | Close factor LINH HOẠT: quy tắc A (trả vừa đủ đưa HF về mục tiêu T) và B (k × (1 − HF)), so với CF cố định 50%/10%/5% ở ε = −2,84% và −4%, lưu `capo_closefactor_linhhoat.png`. |
+| `app_thanh_ly_vua_du.py` | MVP Streamlit: đọc vị thế THẬT trên chuỗi (Aave V3, cần `ALCHEMY_RPC_URL`), so luật close factor hiện tại với "thanh lý vừa đủ" (engine tính tới wei) + kiểm oracle CAPO. Chạy: `uv run streamlit run mesa_capo/app_thanh_ly_vua_du.py`. Hướng dẫn + ví mẫu: `README-app-thanh-ly-vua-du.md`. |
+| `HUONG-DAN-DOC-CODE.md` | Hướng dẫn tự học 6 chặng + bài tập để nắm hoàn toàn `capo_mesa.py` và `capo_sweep.py`. |
+| `requirements.txt` | Danh sách dependencies cho `mesa_capo`: `mesa`, `matplotlib`, `numpy`, `pandas`. |
+| `../tests/test_mesa_capo.py` | Test: dựng đúng HF; ε = 0 → 0 vụ oan; ε = −2,84% → 22 vụ oan; seed cố định → tái lập; close factor linh hoạt đưa HF về mục tiêu. |
 
-## Cách chạy
+## Cài đặt & Cách chạy
+- Dùng `uv` trong repo:
+  ```bash
+  uv sync --extra dev --extra mesa
+  ```
+- Hoặc cài đặt trực tiếp qua pip:
+  ```bash
+  pip install -r mesa_capo/requirements.txt
+  ```
+
+Chạy mô phỏng:
 ```bash
 uv run python mesa_capo/capo_mesa.py
 uv run python mesa_capo/capo_sweep.py
+uv run python mesa_capo/capo_closefactor.py
+uv run python mesa_capo/capo_closefactor_linhhoat.py
 uv run pytest tests/test_mesa_capo.py -q
 ```
-(Cần extra `mesa`: `uv sync --extra dev --extra mesa`. KHÔNG chạy `uv sync` trơn.)
 
 ## Nguồn tham số (xem docstring `dung_lai_vi_the`)
 - Cửa sổ, tỷ giá, ε: `PROGRESS.md` mục "Kết quả CAPO". ε dùng 1,19395/1,22885 − 1 = −2,84%.

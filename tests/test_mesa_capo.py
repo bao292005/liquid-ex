@@ -43,3 +43,15 @@ def test_seed_co_dinh_tai_lap():
     log_a = [(x["block"], x["user"]) for x in c.chay(seed=7).log]
     log_b = [(x["block"], x["user"]) for x in c.chay(seed=7).log]
     assert log_a == log_b
+
+
+def test_close_factor_linh_hoat_A_dua_hf_ve_dung_muc_tieu():
+    """Quy tắc A (bỏ luật 100% của Aave): mỗi vị thế bị thanh lý đúng 1 lần, HF oracle sau = HF mục tiêu.
+    (Khi GIỮ luật, vị thế < 2.000 USD bị trả 100% nợ nên HF thành vô cùng – đúng luật Aave.)"""
+    import capo_closefactor_linhhoat as lh
+
+    vts = c.nap_vi_the()
+    m = lh.chay_lh(("A", 1.01), False, c.EPS_SU_CO, vts, seed=0)
+    assert m.so_vu == 22 and m.so_vu_oan == 22
+    for b in m.borrowers:
+        assert abs(b.hf_oracle - 1.01) < 1e-9
